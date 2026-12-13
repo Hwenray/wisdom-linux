@@ -1,0 +1,14 @@
+[Unit]
+Description=Project Wisdom display, GPU, pen and battery
+After=wisdom-ready.service systemd-udevd.service
+Before=display-manager.service wisdom-setup.service
+ConditionPathExists=/opt/wisdom/bin/wisdom-devices
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=60
+ExecStart=/opt/wisdom/bin/wisdom-devices early
+
+[Install]
+WantedBy=multi-user.target graphical.target

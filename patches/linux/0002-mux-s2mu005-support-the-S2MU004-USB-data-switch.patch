@@ -1,0 +1,289 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Wisdom <wisdom@localhost>
+Date: Sun, 13 Dec 2026 04:25:40 -0300
+Subject: [PATCH] mux: s2mu005: support the S2MU004 USB data switch
+
+The SM-P205 carries an S2MU004 where the SM-T510 has an S2MU005. The switch
+registers share one layout at different addresses (vendor driver
+drivers/muic/s2mu004-muic.c: MUIC_CTRL1 0xc7, MUIC_SW_CTRL 0xca). S-Boot
+hands over with D+/D- open, so the USB gadget cannot enumerate until the
+switch is driven.
+
+Bind the parent through simple-mfd-i2c, which leaves the charger alone, and
+accept the standard idle-state property so that a board without a Type-C
+driver can keep USB connected.
+
+Not tested on hardware.
+
+---
+ .../bindings/mfd/samsung,s2mu004.yaml         | 53 +++++++++++++++
+ .../bindings/mux/samsung,s2mu005-mux.yaml     | 15 +++--
+ drivers/mfd/Kconfig                           |  9 +++
+ drivers/mfd/simple-mfd-i2c.c                  |  1 +
+ drivers/mux/Kconfig                           |  6 +-
+ drivers/mux/s2mu005.c                         | 67 ++++++++++++++++---
+ 6 files changed, 133 insertions(+), 18 deletions(-)
+ create mode 100644 Documentation/devicetree/bindings/mfd/samsung,s2mu004.yaml
+
+diff --git a/Documentation/devicetree/bindings/mfd/samsung,s2mu004.yaml b/Documentation/devicetree/bindings/mfd/samsung,s2mu004.yaml
+new file mode 100644
+index 000000000..ac2351cac
+--- /dev/null
++++ b/Documentation/devicetree/bindings/mfd/samsung,s2mu004.yaml
+@@ -0,0 +1,53 @@
++# SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/mfd/samsung,s2mu004.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Samsung S2MU004 interface PMIC
++
++maintainers:
++  - Project Wisdom <wisdom@localhost>
++
++description:
++  Interface PMIC with a charger, OTG boost converter, flash LED driver and USB
++  data switch. The fuel gauge and the USB Type-C controller answer at separate
++  I2C addresses and are not children of this device. Only the data switch is
++  described so far.
++
++properties:
++  compatible:
++    const: samsung,s2mu004
++
++  reg:
++    maxItems: 1
++
++  interrupts:
++    maxItems: 1
++
++  mux-controller:
++    $ref: /schemas/mux/samsung,s2mu005-mux.yaml#
++
++required:
++  - compatible
++  - reg
++
++additionalProperties: false
++
++examples:
++  - |
++    i2c {
++        #address-cells = <1>;
++        #size-cells = <0>;
++
++        pmic@3d {
++            compatible = "samsung,s2mu004";
++            reg = <0x3d>;
++
++            mux-controller {
++                compatible = "samsung,s2mu004-mux";
++                #mux-control-cells = <0>;
++                idle-state = <1>;
++            };
++        };
++    };
+diff --git a/Documentation/devicetree/bindings/mux/samsung,s2mu005-mux.yaml b/Documentation/devicetree/bindings/mux/samsung,s2mu005-mux.yaml
+index be9ff9d4d..8807f236c 100644
+--- a/Documentation/devicetree/bindings/mux/samsung,s2mu005-mux.yaml
++++ b/Documentation/devicetree/bindings/mux/samsung,s2mu005-mux.yaml
+@@ -4,21 +4,28 @@
+ $id: http://devicetree.org/schemas/mux/samsung,s2mu005-mux.yaml#
+ $schema: http://devicetree.org/meta-schemas/core.yaml#
+ 
+-title: Samsung S2MU005 USB data switch
++title: Samsung S2MU004 and S2MU005 USB data switch
+ 
+ maintainers:
+   - Mollomm1 <68751598+Mollomm1@users.noreply.github.com>
+ 
+ description:
+-  Child of the S2MU005 PMIC. State 0 opens D+/D-; state 1 routes them to
+-  the application processor. The idle state is open.
++  Child of the S2MU004 or S2MU005 PMIC. State 0 opens D+/D-; state 1 routes
++  them to the application processor. The idle state is open by default.
+ 
+ properties:
+   compatible:
+-    const: samsung,s2mu005-mux
++    enum:
++      - samsung,s2mu004-mux
++      - samsung,s2mu005-mux
++
+   '#mux-control-cells':
+     const: 0
+ 
++  idle-state:
++    enum: [0, 1]
++    default: 0
++
+ required:
+   - compatible
+   - '#mux-control-cells'
+diff --git a/drivers/mfd/Kconfig b/drivers/mfd/Kconfig
+index fecde88a7..90c256491 100644
+--- a/drivers/mfd/Kconfig
++++ b/drivers/mfd/Kconfig
+@@ -2585,6 +2585,15 @@ config MFD_MAX7360
+ 	  additional drivers must be enabled in order to use the functionality
+ 	  of the device.
+ 
++config MFD_S2MU004
++	tristate "Samsung S2MU004 interface PMIC"
++	depends on I2C && OF
++	select MFD_SIMPLE_MFD_I2C
++	select MULTIPLEXER
++	help
++	  Support the USB interface PMIC in Exynos7885 tablets such as the
++	  SM-P205. Only the USB data switch is supported, with MUX_S2MU005.
++
+ config MFD_S2MU005
+ 	tristate "Samsung S2MU005 interface PMIC"
+ 	depends on I2C && OF
+diff --git a/drivers/mfd/simple-mfd-i2c.c b/drivers/mfd/simple-mfd-i2c.c
+index 9f911afaf..f4a248ff2 100644
+--- a/drivers/mfd/simple-mfd-i2c.c
++++ b/drivers/mfd/simple-mfd-i2c.c
+@@ -118,6 +118,7 @@ static const struct of_device_id simple_mfd_i2c_of_match[] = {
+ 	{ .compatible = "maxim,max5970", .data = &maxim_max5970},
+ 	{ .compatible = "maxim,max5978", .data = &maxim_max5970},
+ 	{ .compatible = "maxim,max77705-battery", .data = &maxim_mon_max77705},
++	{ .compatible = "samsung,s2mu004" },
+ 	{ .compatible = "silergy,sy7636a", .data = &silergy_sy7636a},
+ 	{ .compatible = "spacemit,p1", .data = &spacemit_p1, },
+ 	{}
+diff --git a/drivers/mux/Kconfig b/drivers/mux/Kconfig
+index 1da58f56f..193be8462 100644
+--- a/drivers/mux/Kconfig
++++ b/drivers/mux/Kconfig
+@@ -60,9 +60,9 @@ config MUX_MMIO
+ 	  be called mux-mmio.
+ 
+ config MUX_S2MU005
+-	tristate "Samsung S2MU005 USB data switch"
+-	depends on MFD_S2MU005
++	tristate "Samsung S2MU004/S2MU005 USB data switch"
++	depends on MFD_S2MU004 || MFD_S2MU005
+ 	help
+-	  Route the USB data pair through the S2MU005 switch.
++	  Route the USB data pair through the S2MU004 or S2MU005 switch.
+ 
+ endmenu
+diff --git a/drivers/mux/s2mu005.c b/drivers/mux/s2mu005.c
+index 808864881..b71703164 100644
+--- a/drivers/mux/s2mu005.c
++++ b/drivers/mux/s2mu005.c
+@@ -1,18 +1,41 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+-/* S2MU005 D+/D- switch: state 0 is open, state 1 connects USB to the AP. */
++/*
++ * Samsung S2MU004 and S2MU005 D+/D- switch.
++ *
++ * State 0 is open, state 1 connects USB to the AP. Both chips use the same
++ * layout at different addresses: MANUAL_SW holds D- [7:5], D+ [4:2] and the
++ * charger and jig bits [1:0], which are never changed here.
++ */
+ #include <linux/module.h>
+-#include <linux/of.h>
+ #include <linux/mux/driver.h>
++#include <linux/of.h>
+ #include <linux/platform_device.h>
++#include <linux/property.h>
+ #include <linux/regmap.h>
+ 
++#define S2MU_CTRL1_MASK		GENMASK(4, 0)
++#define S2MU_CTRL1_MANUAL	0x13
++#define S2MU_MANUAL_SW_MASK	GENMASK(7, 2)
++#define S2MU_MANUAL_SW_USB	0x24
++
++struct s2mu005_mux_data {
++	unsigned int ctrl1;
++	unsigned int manual_sw;
++};
++
++struct s2mu005_mux {
++	struct regmap *map;
++	const struct s2mu005_mux_data *data;
++};
++
+ static int s2mu005_mux_set(struct mux_control *mux, int state)
+ {
+-	struct regmap *map = *(struct regmap **)mux_chip_priv(mux->chip);
++	struct s2mu005_mux *priv = mux_chip_priv(mux->chip);
+ 
+ 	/* Preserve the charger and jig bits. */
+-	return regmap_update_bits(map, 0xb5, GENMASK(7, 2),
+-				  state == 1 ? 0x24 : 0);
++	return regmap_update_bits(priv->map, priv->data->manual_sw,
++				  S2MU_MANUAL_SW_MASK,
++				  state == 1 ? S2MU_MANUAL_SW_USB : 0);
+ }
+ 
+ static const struct mux_control_ops s2mu005_mux_ops = {
+@@ -23,28 +46,50 @@ static int s2mu005_mux_probe(struct platform_device *pdev)
+ {
+ 	struct device *dev = &pdev->dev;
+ 	struct regmap *map = dev_get_regmap(dev->parent, NULL);
++	struct s2mu005_mux *priv;
+ 	struct mux_chip *chip;
++	u32 idle_state = 0;
+ 	int ret;
+ 
+ 	if (!map)
+ 		return -ENODEV;
+-	chip = devm_mux_chip_alloc(dev, 1, sizeof(map));
++	chip = devm_mux_chip_alloc(dev, 1, sizeof(*priv));
+ 	if (IS_ERR(chip))
+ 		return PTR_ERR(chip);
+-	*(struct regmap **)mux_chip_priv(chip) = map;
++	priv = mux_chip_priv(chip);
++	priv->map = map;
++	priv->data = device_get_match_data(dev);
+ 	chip->ops = &s2mu005_mux_ops;
+ 	chip->mux->states = 2;
+-	chip->mux->idle_state = 0;
++
++	/* Boards without a Type-C driver keep USB connected while idle. */
++	device_property_read_u32(dev, "idle-state", &idle_state);
++	if (idle_state >= chip->mux->states)
++		return dev_err_probe(dev, -EINVAL, "invalid idle-state %u\n",
++				     idle_state);
++	chip->mux->idle_state = idle_state;
+ 
+ 	/* Clear AUTO_SW; keep wait/open control and mask unused MUIC IRQs. */
+-	ret = regmap_update_bits(map, 0xb2, GENMASK(4, 0), 0x13);
++	ret = regmap_update_bits(map, priv->data->ctrl1, S2MU_CTRL1_MASK,
++				 S2MU_CTRL1_MANUAL);
+ 	if (ret)
+ 		return ret;
+ 	return devm_mux_chip_register(dev, chip);
+ }
+ 
++static const struct s2mu005_mux_data s2mu004_data = {
++	.ctrl1 = 0xc7,
++	.manual_sw = 0xca,
++};
++
++static const struct s2mu005_mux_data s2mu005_data = {
++	.ctrl1 = 0xb2,
++	.manual_sw = 0xb5,
++};
++
+ static const struct of_device_id s2mu005_mux_match[] = {
+-	{ .compatible = "samsung,s2mu005-mux" },
++	{ .compatible = "samsung,s2mu004-mux", .data = &s2mu004_data },
++	{ .compatible = "samsung,s2mu005-mux", .data = &s2mu005_data },
+ 	{ }
+ };
+ MODULE_DEVICE_TABLE(of, s2mu005_mux_match);
+@@ -58,5 +103,5 @@ static struct platform_driver s2mu005_mux_driver = {
+ };
+ module_platform_driver(s2mu005_mux_driver);
+ 
+-MODULE_DESCRIPTION("Samsung S2MU005 USB data switch");
++MODULE_DESCRIPTION("Samsung S2MU004/S2MU005 USB data switch");
+ MODULE_LICENSE("GPL");
+-- 
+2.51.0
+

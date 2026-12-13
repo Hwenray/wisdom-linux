@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Touch screen (Zinitix ZT7548). Bus, address, pins and supply are those of
+ * the vendor device tree.
+ */
+/dts-v1/;
+/plugin/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+
+&{/} {
+	/* One 3.3 V switch; the vendor tree knows no second supply. */
+	tsp_ldo: regulator-tsp {
+		compatible = "regulator-fixed";
+		regulator-name = "tsp_ldo_en";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		gpio = <&gpg3 2 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+	};
+};
+
+&i2c_4 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	samsung,i2c-sda-delay = <100>;
+	samsung,i2c-max-bus-freq = <400000>;
+	status = "okay";
+
+	touchscreen@20 {
+		/* Not in the binding yet; the BT532 of the same family is close. */
+		compatible = "zinitix,bt532";
+		reg = <0x20>;
+		interrupt-parent = <&gpa0>;
+		interrupts = <0 IRQ_TYPE_LEVEL_LOW>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&tsp_int>;
+		vcca-supply = <&tsp_ldo>;
+		vdd-supply = <&tsp_ldo>;
+		touchscreen-size-x = <1200>;
+		touchscreen-size-y = <1920>;
+		zinitix,mode = <0>;
+	};
+};

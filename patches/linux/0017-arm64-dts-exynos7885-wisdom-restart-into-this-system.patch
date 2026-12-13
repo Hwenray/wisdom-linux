@@ -1,0 +1,26 @@
+From b2c915acfc1050de3d3ebbd264939fd74aaaeb0e Mon Sep 17 00:00:00 2001
+From: Project Wisdom <wisdom@localhost>
+Date: Sun, 13 Dec 2026 11:33:22 -0300
+Subject: [PATCH 17/17] arm64: dts: exynos7885-wisdom: restart into this system
+ after a crash
+
+---
+ arch/arm64/boot/dts/exynos/exynos7885-wisdom.dts | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/arch/arm64/boot/dts/exynos/exynos7885-wisdom.dts b/arch/arm64/boot/dts/exynos/exynos7885-wisdom.dts
+index 066e88ccd..87b097510 100644
+--- a/arch/arm64/boot/dts/exynos/exynos7885-wisdom.dts
++++ b/arch/arm64/boot/dts/exynos/exynos7885-wisdom.dts
+@@ -346,7 +346,7 @@ reboot-mode {
+ 		/delete-property/ mode-charge;
+ 		/delete-property/ mode-fastboot;
+ 		mode-normal = <0x12345670>;
+-		mode-unexpected = <0x12345674>;
++		mode-unexpected = <0x12345670>;
+ 		mode-recovery = <0x12345674>;
+ 		mode-download = <0x12345671>;
+ 	};
+-- 
+2.51.0
+

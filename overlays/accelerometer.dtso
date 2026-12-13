@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * LIS2DS12 accelerometer. Bus, address, pin and interrupt are those of the
+ * vendor device tree (hsi2c@13990000/lis2ds@1D). No mount-matrix until the
+ * axes have been measured.
+ */
+/dts-v1/;
+/plugin/;
+
+#include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/soc/samsung,exynos-usi.h>
+
+&hsi2c_9 {
+	clock-frequency = <400000>;
+	status = "okay";
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	accelerometer@1d {
+		compatible = "st,lis2ds12";
+		reg = <0x1d>;
+		interrupt-parent = <&gpa0>;
+		interrupts = <3 IRQ_TYPE_LEVEL_HIGH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&acc_int>;
+	};
+};
+
+&usi2 {
+	samsung,mode = <USI_MODE_I2C1>;
+	status = "okay";
+};

@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Display controller, DSI host and HX8279D panel with its brightness control,
+ * replacing S-Boot's framebuffer. Timing, size, pins and power order are those
+ * of the vendor device tree (decon_board_hx8279d, hx8279d).
+ */
+/dts-v1/;
+/plugin/;
+
+#include <dt-bindings/gpio/gpio.h>
+
+&sysmmu_dpu {
+	status = "okay";
+};
+
+&dpu {
+	memory-region = <&fb_mem>;
+	status = "okay";
+
+	panel-timing {
+		/* 1418 x 1956 total: 997.75 Mbit/s on 4 lanes, 24 bits a pixel */
+		clock-frequency = <166292000>;
+		hactive = <1200>;
+		vactive = <1920>;
+		hfront-porch = <168>;
+		hback-porch = <40>;
+		hsync-len = <10>;
+		vfront-porch = <18>;
+		vback-porch = <14>;
+		vsync-len = <4>;
+	};
+};
+
+&dsi {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	status = "okay";
+
+	panel@0 {
+		compatible = "samsung,wisdom-hx8279d";
+		reg = <0>;
+		reset-gpios = <&gpg1 7 GPIO_ACTIVE_LOW>;
+		ldo-gpios = <&gpg2 6 GPIO_ACTIVE_HIGH>;
+		buck-gpios = <&gpg2 7 GPIO_ACTIVE_HIGH>;
+
+		port {
+			panel_in: endpoint {
+				remote-endpoint = <&dsi_out>;
+			};
+		};
+	};
+};
+
+&dsi_out_port {
+	dsi_out: endpoint {
+		remote-endpoint = <&panel_in>;
+	};
+};

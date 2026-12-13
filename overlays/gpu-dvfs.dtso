@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Mali-G71 MP2 scaling between the levels of the bootloader's ECT, with the
+ * voltages of its newest table for ASV group 7. Only for a unit whose fuses
+ * the wisdom-dvfs module accepted; gpu.dtso is the one for any other.
+ */
+/dts-v1/;
+/plugin/;
+
+#include <dt-bindings/clock/exynos7885.h>
+
+&{/} {
+	gpu_opp_table: opp-table-gpu {
+		compatible = "operating-points-v2";
+
+		opp-343000000 {
+			opp-hz = /bits/ 64 <343000000>;
+			opp-microvolt = <600000>;
+		};
+
+		opp-450000000 {
+			opp-hz = /bits/ 64 <450000000>;
+			opp-microvolt = <643750>;
+		};
+
+		opp-545000000 {
+			opp-hz = /bits/ 64 <545000000>;
+			opp-microvolt = <681250>;
+		};
+
+		opp-676000000 {
+			opp-hz = /bits/ 64 <676000000>;
+			opp-microvolt = <718750>;
+		};
+
+		opp-845000000 {
+			opp-hz = /bits/ 64 <845000000>;
+			opp-microvolt = <800000>;
+		};
+	};
+
+	/* S2MPU08 BUCK5, voltage set over ACPM; the PMU switches it on and off */
+	vdd_g3d: regulator-vdd-g3d {
+		compatible = "samsung,s2mpu08-acpm-buck5";
+		samsung,acpm-ipc = <&acpm_ipc 2>;
+		regulator-name = "vdd_g3d";
+		regulator-min-microvolt = <600000>;
+		regulator-max-microvolt = <800000>;
+	};
+};
+
+&gpu {
+	/* The switching clock carries the GPU while PLL_G3D relocks. */
+	assigned-clocks = <&cmu_top CLK_DOUT_G3D_SWITCH>,
+			  <&cmu_g3d CLK_MOUT_G3D_SWITCH_USER>,
+			  <&cmu_g3d CLK_MOUT_G3D_PLL>,
+			  <&cmu_g3d CLK_MOUT_G3D_BUSD>;
+	assigned-clock-parents = <0>,
+				 <&cmu_top CLK_DOUT_G3D_SWITCH>,
+				 <&cmu_g3d CLK_FOUT_G3D_PLL>,
+				 <&cmu_g3d CLK_MOUT_G3D_PLL>;
+	assigned-clock-rates = <399750000>;
+	mali-supply = <&vdd_g3d>;
+	operating-points-v2 = <&gpu_opp_table>;
+	status = "okay";
+};

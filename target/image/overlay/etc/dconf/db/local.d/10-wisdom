@@ -1,0 +1,14 @@
+[org/onboard]
+layout='/usr/share/onboard/layouts/Compact.onboard'
+theme='/usr/share/onboard/themes/Nightshade.theme'
+start-minimized=false
+show-status-icon=false
+
+[org/onboard/window]
+docking-enabled=true
+docking-edge='bottom'
+force-to-top=true
+
+[org/onboard/window/landscape]
+dock-height=430
+dock-expand=true

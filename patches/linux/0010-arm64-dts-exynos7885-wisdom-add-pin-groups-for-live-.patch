@@ -1,0 +1,76 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Wisdom <wisdom@localhost>
+Date: Sun, 13 Dec 2026 07:51:56 -0300
+Subject: [PATCH] arm64: dts: exynos7885-wisdom: add pin groups for live
+ bring-up
+
+Touch screen, pen, accelerometer, proximity sensor and camera clocks, with
+the settings of the vendor device tree. The pin controller reads its groups
+only once, so overlays applied later cannot add them.
+
+---
+ .../boot/dts/exynos/exynos7885-wisdom.dts     | 48 +++++++++++++++++++
+ 1 file changed, 48 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/exynos/exynos7885-wisdom.dts b/arch/arm64/boot/dts/exynos/exynos7885-wisdom.dts
+index 384fee6fd..f26d9a5f1 100644
+--- a/arch/arm64/boot/dts/exynos/exynos7885-wisdom.dts
++++ b/arch/arm64/boot/dts/exynos/exynos7885-wisdom.dts
+@@ -259,6 +259,54 @@ key_power: key-power-pins {
+ 		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+ 		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
+ 	};
++
++	/*
++	 * Groups below have no user here. The pin controller only knows the groups
++	 * it finds when it probes, so overlays cannot bring their own.
++	 */
++	tsp_int: tsp-int-pins {
++		samsung,pins = "gpa0-0";
++		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
++		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
++		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
++	};
++
++	acc_int: acc-int-pins {
++		samsung,pins = "gpa0-3";
++		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
++		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
++		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
++	};
++
++	grip_int: grip-int-pins {
++		samsung,pins = "gpa0-6";
++		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
++		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
++		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
++	};
++
++	pen_int: pen-int-pins {
++		samsung,pins = "gpa1-0", "gpa1-1";
++		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
++		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
++		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
++	};
++};
++
++&pinctrl_top {
++	cam_mclk0: cam-mclk0-pins {
++		samsung,pins = "gpc0-0";
++		samsung,pin-function = <EXYNOS_PIN_FUNC_2>;
++		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
++		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV3>;
++	};
++
++	cam_mclk1: cam-mclk1-pins {
++		samsung,pins = "gpc0-1";
++		samsung,pin-function = <EXYNOS_PIN_FUNC_2>;
++		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
++		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV3>;
++	};
+ };
+ 
+ /*
+-- 
+2.51.0
+

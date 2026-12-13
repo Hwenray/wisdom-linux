@@ -1,0 +1,364 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: GPL-2.0-only
+"""First start: ask for a language and create the first user.
+
+The system comes without any user or password. This runs as root on a bare X
+server, before the login screen, and can be used with the pen alone.
+"""
+import os
+import re
+import subprocess
+import sys
+import unicodedata
+
+import gi
+gi.require_version("Gdk", "3.0")
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gdk, GLib, Gtk  # noqa: E402
+
+DONE = "/var/lib/wisdom/setup-done"
+ZONES = "/usr/share/zoneinfo"
+GROUPS = "sudo,audio,video,render,input,plugdev,netdev,bluetooth,dialout,cdrom"
+
+LANGUAGES = [  # name, locale, keyboard, its options, time zone, text
+    ("English", "en_US.UTF-8", "us", "", "Etc/UTC", "en"),
+    ("Português (Brasil)", "pt_BR.UTF-8", "br", "", "America/Sao_Paulo", "pt"),
+    ("Português (Portugal)", "pt_PT.UTF-8", "pt", "", "Europe/Lisbon", "pt"),
+    ("Español", "es_ES.UTF-8", "es", "", "Europe/Madrid", "es"),
+    ("Español (Latinoamérica)", "es_MX.UTF-8", "latam", "", "America/Mexico_City", "es"),
+    ("Deutsch", "de_DE.UTF-8", "de", "", "Europe/Berlin", "en"),
+    ("Français", "fr_FR.UTF-8", "fr", "", "Europe/Paris", "en"),
+    ("Italiano", "it_IT.UTF-8", "it", "", "Europe/Rome", "en"),
+    ("Polski", "pl_PL.UTF-8", "pl", "", "Europe/Warsaw", "en"),
+    ("Русский", "ru_RU.UTF-8", "us,ru", "grp:alt_shift_toggle", "Europe/Moscow", "en"),
+]
+
+TEXT = {
+    "en": dict(title="Welcome to Linux", lang="Language", zone="Time zone", name="Your name",
+               user="User name", pw="Password", pw2="Password again", auto="Log in without asking for the password",
+               go="Create and start", space="space", show="Show password",
+               e_user="The user name needs to start with a letter: a-z, 0-9, - and _ only.",
+               e_taken="That user name is used by the system. Choose another one.",
+               e_pw="Choose a password.", e_pw2="The two passwords differ.", busy="Setting up…", fail="It did not work: "),
+    "pt": dict(title="Bem-vindo ao Linux", lang="Idioma", zone="Fuso horário", name="Seu nome",
+               user="Nome de usuário", pw="Senha", pw2="Repita a senha", auto="Entrar sem pedir a senha",
+               go="Criar e começar", space="espaço", show="Mostrar senha",
+               e_user="O nome de usuário precisa começar com letra: só a-z, 0-9, - e _.",
+               e_taken="Esse nome de usuário é do sistema. Escolha outro.",
+               e_pw="Escolha uma senha.", e_pw2="As duas senhas são diferentes.", busy="Configurando…", fail="Não deu certo: "),
+    "es": dict(title="Bienvenido a Linux", lang="Idioma", zone="Zona horaria", name="Su nombre",
+               user="Nombre de usuario", pw="Contraseña", pw2="Repita la contraseña", auto="Entrar sin pedir la contraseña",
+               go="Crear y empezar", space="espacio", show="Mostrar contraseña",
+               e_user="El nombre de usuario debe empezar con una letra: solo a-z, 0-9, - y _.",
+               e_taken="Ese nombre de usuario es del sistema. Elija otro.",
+               e_pw="Elija una contraseña.", e_pw2="Las contraseñas no coinciden.", busy="Configurando…", fail="No funcionó: "),
+}
+
+CSS = b"""
+window { background: #14181d; color: #e8eaed; font: 25px "Noto Sans"; }
+.title { font-size: 40px; font-weight: 300; }
+.error { color: #ff8a80; }
+entry, combobox button { min-height: 52px; font-size: 25px; }
+.key { min-height: 66px; min-width: 60px; font-size: 28px; padding: 0; border-radius: 8px;
+       background: #2a3038; color: #f1f3f4; border: 1px solid #39414b; box-shadow: none; text-shadow: none; }
+.key:active, .key:checked { background: #4a90d9; }
+.go { min-height: 60px; padding: 0 36px; background: #2f7bd1; color: white; border: none;
+      box-shadow: none; text-shadow: none; font-size: 27px; }
+"""
+
+LETTERS = ["1234567890", "qwertyuiop", "asdfghjkl'", "zxcvbnm-_."]
+SYMBOLS = ["1234567890", "!@#$%&*()=", "+/\\|<>[]{}", "?:;,\"^~`£€"]
+
+
+def run(*cmd, **kw):
+    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, **kw)
+
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def user_exists(name):
+    for path in ("/etc/passwd", "/etc/group"):
+        with open(path, encoding="utf-8") as f:
+            if any(line.split(":")[0] == name for line in f):
+                return True
+    return False
+
+
+def configure(language, zone, full, user, password, autologin):
+    """Set the system up; raises CalledProcessError or OSError."""
+    _, locale, layout, options, _, _ = language
+    with open("/etc/locale.gen", encoding="utf-8") as f:
+        have = f.read()
+    wanted = "\n" + locale + " UTF-8\n"
+    if wanted not in have:
+        with open("/etc/locale.gen", "a", encoding="utf-8") as f:
+            f.write(wanted)
+    run("locale-gen")
+    write("/etc/default/locale", "LANG=%s\n" % locale)
+    write("/etc/default/keyboard", 'XKBMODEL="pc105"\nXKBLAYOUT="%s"\nXKBVARIANT=""\nXKBOPTIONS="%s"\nBACKSPACE="guess"\n'
+          % (layout, options))
+    write("/etc/timezone", zone + "\n")
+    if os.path.lexists("/etc/localtime"):
+        os.remove("/etc/localtime")
+    os.symlink(os.path.join(ZONES, zone), "/etc/localtime")
+
+    if not user_exists(user):
+        run("useradd", "-m", "-s", "/bin/bash", "-c", full.replace(":", " ").replace(",", " "), user)
+    with open("/etc/group", encoding="utf-8") as f:
+        existing = {line.split(":")[0] for line in f}
+    run("usermod", "-a", "-G", ",".join(g for g in GROUPS.split(",") if g in existing), user)
+    run("chpasswd", input=("%s:%s\n" % (user, password)).encode())
+    path = "/etc/lightdm/lightdm.conf.d/20-autologin.conf"
+    if autologin:
+        write(path, "[Seat:*]\nautologin-user=%s\nautologin-user-timeout=0\n" % user)
+    elif os.path.exists(path):
+        os.remove(path)
+    write(DONE, "")
+    os.sync()
+
+
+class Setup(Gtk.Window):
+    def __init__(self):
+        super().__init__()
+        self.text = TEXT["en"]
+        self.labels = {}
+        self.user_edited = self.updating = self.upper = self.symbols = False
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin=28)
+        self.add(page)
+        title = self.label("title")
+        title.get_style_context().add_class("title")
+        page.pack_start(title, False, False, 0)
+
+        grid = Gtk.Grid(column_spacing=28, row_spacing=10, column_homogeneous=True)
+        page.pack_start(grid, False, False, 0)
+        self.language = Gtk.ComboBoxText()
+        for entry in LANGUAGES:
+            self.language.append_text(entry[0])
+        self.region, self.city = Gtk.ComboBoxText(), Gtk.ComboBoxText()
+        self.zones = self.read_zones()
+        for region in self.zones:
+            self.region.append(region, region)
+        zone = Gtk.Box(spacing=10, homogeneous=True)
+        zone.add(self.region)
+        zone.add(self.city)
+        self.city.set_wrap_width(3)
+        self.name, self.user = Gtk.Entry(), Gtk.Entry()
+        self.pw, self.pw2 = Gtk.Entry(visibility=False), Gtk.Entry(visibility=False)
+        fields = [("lang", self.language), ("zone", zone), ("name", self.name),
+                  ("user", self.user), ("pw", self.pw), ("pw2", self.pw2)]
+        for i, (key, widget) in enumerate(fields):
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            box.add(self.label(key))
+            box.add(widget)
+            grid.attach(box, i % 2, i // 2, 1, 1)
+        self.target = self.name
+        for entry in (self.name, self.user, self.pw, self.pw2):
+            entry.connect("focus-in-event", self.focused)
+        self.name.connect("changed", self.name_changed)
+        self.user.connect("changed", self.user_changed)
+        self.language.connect("changed", self.language_changed)
+        self.region.connect("changed", self.region_changed)
+
+        row = Gtk.Box(spacing=28)
+        page.pack_start(row, False, False, 0)
+        self.auto, self.show_pw = Gtk.CheckButton(), Gtk.CheckButton()
+        self.auto.add(self.label("auto"))
+        self.show_pw.add(self.label("show"))
+        self.show_pw.connect("toggled", self.show_toggled)
+        row.pack_start(self.show_pw, False, False, 0)
+        row.pack_start(self.auto, False, False, 0)
+        self.go = Gtk.Button()
+        self.go.add(self.label("go", 0.5))
+        self.go.get_style_context().add_class("go")
+        self.go.connect("clicked", self.start)
+        row.pack_end(self.go, False, False, 0)
+        self.error = Gtk.Label(xalign=0, wrap=True)
+        self.error.get_style_context().add_class("error")
+        page.pack_start(self.error, False, False, 0)
+
+        self.keys = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        page.pack_end(self.keys, False, False, 0)
+        self.draw_keys()
+        self.language.set_active(0)
+        start = os.environ.get("WISDOM_LANGUAGE") or self.default_locale()
+        for i, entry in enumerate(LANGUAGES):
+            if entry[1] == start:
+                self.language.set_active(i)
+
+    @staticmethod
+    def default_locale():
+        try:
+            with open("/etc/wisdom/default-locale", encoding="utf-8") as f:
+                return f.read().strip()
+        except OSError:
+            return ""
+
+    @staticmethod
+    def read_zones():
+        zones = {}
+        with open(ZONES + "/tzdata.zi", encoding="utf-8") as f:
+            names = {p[1] if p[0] == "Z" else p[2] for p in map(str.split, f) if p and p[0] in "ZL"}
+        for name in sorted(names):
+            region, _, city = name.partition("/")
+            if city and region in ("Africa", "America", "Antarctica", "Asia", "Atlantic", "Australia",
+                                   "Etc", "Europe", "Indian", "Pacific"):
+                zones.setdefault(region, []).append(city)
+        return zones
+
+    def label(self, key, xalign=0):
+        label = Gtk.Label(xalign=xalign)
+        self.labels[key] = label
+        return label
+
+    # keyboard
+    def draw_keys(self):
+        for child in self.keys.get_children():
+            self.keys.remove(child)
+        rows = SYMBOLS if self.symbols else LETTERS
+        for chars in rows:
+            row = Gtk.Box(spacing=8, homogeneous=True)
+            for char in chars:
+                char = char.upper() if self.upper and char.isalpha() else char
+                row.add(self.key(char, lambda _, c=char: self.put(c)))
+            self.keys.add(row)
+        row = Gtk.Grid(column_spacing=8, column_homogeneous=True)
+        keys = [("ABC" if self.upper else "⇧", self.shift, 2), ("abc" if self.symbols else "#+=", self.symbol, 2),
+                (self.text["space"], lambda _: self.put(" "), 6), ("⌫", self.backspace, 2), ("↹", self.next, 2)]
+        left = 0
+        for text, action, width in keys:
+            row.attach(self.key(text, action), left, 0, width, 1)
+            left += width
+        self.keys.add(row)
+        self.keys.show_all()
+
+    @staticmethod
+    def key(text, action):
+        button = Gtk.Button(label=text, can_focus=False, focus_on_click=False)
+        button.get_style_context().add_class("key")
+        button.connect("clicked", action)
+        return button
+
+    def put(self, text):
+        self.target.delete_selection()
+        at = self.target.get_position()
+        self.target.insert_text(text, at)
+        self.target.set_position(at + 1)
+        if self.upper and not self.symbols:
+            self.upper = False
+            self.draw_keys()
+
+    def backspace(self, _):
+        if not self.target.get_selection_bounds():
+            at = self.target.get_position()
+            if at:
+                self.target.delete_text(at - 1, at)
+        else:
+            self.target.delete_selection()
+
+    def shift(self, _):
+        self.upper = not self.upper
+        self.draw_keys()
+
+    def symbol(self, _):
+        self.symbols = not self.symbols
+        self.draw_keys()
+
+    def next(self, _):
+        order = [self.name, self.user, self.pw, self.pw2]
+        order[(order.index(self.target) + 1) % len(order)].grab_focus()
+
+    # fields
+    def focused(self, entry, _):
+        self.target = entry
+
+    def name_changed(self, _):
+        if not self.user_edited:
+            first = unicodedata.normalize("NFKD", self.name.get_text()).encode("ascii", "ignore").decode().lower().split()
+            self.updating = True
+            self.user.set_text(re.sub(r"^[^a-z]+|[^a-z0-9_-]", "", first[0]) if first else "")
+            self.updating = False
+
+    def user_changed(self, _):
+        if not self.updating:
+            self.user_edited = bool(self.user.get_text())
+
+    def show_toggled(self, button):
+        self.pw.set_visibility(button.get_active())
+        self.pw2.set_visibility(button.get_active())
+
+    def language_changed(self, _):
+        entry = LANGUAGES[self.language.get_active()]
+        self.text = TEXT[entry[5]]
+        for key, label in self.labels.items():
+            label.set_text(self.text[key])
+        region, _, city = entry[4].partition("/")
+        self.region.set_active_id(region)
+        self.city.set_active_id(city)
+        self.draw_keys()
+
+    def region_changed(self, _):
+        self.city.remove_all()
+        for city in self.zones.get(self.region.get_active_id(), []):
+            self.city.append(city, city.replace("_", " "))
+        self.city.set_active(0)
+
+    def start(self, _):
+        user, password = self.user.get_text(), self.pw.get_text()
+        error = None
+        if not re.fullmatch(r"[a-z][a-z0-9_-]{0,30}", user):
+            error = "e_user"
+        elif user_exists(user):
+            error = "e_taken"
+        elif not password:
+            error = "e_pw"
+        elif password != self.pw2.get_text():
+            error = "e_pw2"
+        if error:
+            self.error.set_text(self.text[error])
+            return
+        self.error.set_text(self.text["busy"])
+        self.go.set_sensitive(False)
+        zone = "%s/%s" % (self.region.get_active_id(), self.city.get_active_id())
+        GLib.timeout_add(200, self.finish, LANGUAGES[self.language.get_active()], zone,
+                         self.name.get_text().strip(), user, password, self.auto.get_active())
+
+    def finish(self, *args):
+        try:
+            configure(*args)
+        except (OSError, subprocess.CalledProcessError) as e:
+            detail = getattr(e, "stderr", None)
+            self.error.set_text(self.text["fail"] + (detail.decode(errors="replace").strip() if detail else str(e)))
+            self.go.set_sensitive(True)
+            return False
+        Gtk.main_quit()
+        return False
+
+
+def main():
+    Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", True)
+    provider = Gtk.CssProvider()
+    provider.load_from_data(CSS)
+    Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider,
+                                             Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    # A window manager gives the window the keyboard focus, for real keyboards.
+    manager = subprocess.Popen(["xfwm4", "--compositor=off"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    keyboard = subprocess.Popen(["/opt/wisdom/bin/wisdom-bt-keyboard", "60"], stdout=subprocess.DEVNULL)
+    subprocess.run(["xsetroot", "-cursor_name", "left_ptr"], check=False)
+    window = Setup()
+    window.connect("delete-event", lambda *_: True)
+    window.set_decorated(False)
+    window.fullscreen()
+    window.show_all()
+    window.name.grab_focus()
+    Gtk.main()
+    keyboard.terminate()
+    manager.terminate()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

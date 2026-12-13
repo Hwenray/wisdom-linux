@@ -1,0 +1,94 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Find a full system and mount it read-only on /newroot; that system checks and
+# remounts it. A card goes first, then the internal storage, so that another
+# system can be tried by putting in a card. Fails, which keeps the built-in
+# shell, when there is none, when Volume Down is held, or with "wisdom.shell"
+# on the command line. Everything meant for that system goes to /run.
+log() { echo "wisdom-rootfs: $*" > /dev/kmsg; }
+no() { log "$*; staying in the built-in shell"; exit 1; }
+dev=
+for a in $(cat /proc/cmdline); do
+	case $a in
+	wisdom.shell) no "asked to" ;;
+	wisdom.root=*) dev=${a#*=} ;;
+	esac
+done
+grep -q 'Volume Down .* lo ' /sys/kernel/debug/gpio 2>/dev/null && no "Volume Down held"
+if [ -z "$dev" ]; then
+	# A removable card has type SD, the eMMC has type MMC. On the eMMC only
+	# the label that the installer gives counts: Android has others.
+	find_root() {
+		for t in /sys/class/block/mmcblk*/device/type; do
+			[ "$(cat "$t" 2>/dev/null)" = "$1" ] || continue
+			d=${t%/device/type}; d=${d##*/}
+			for p in /dev/"$d"p*; do
+				blkid "$p" 2>/dev/null | grep -qE "LABEL=\"($2)\"" && dev=$p && return
+			done
+		done
+	}
+	find_root SD 'rootfs|wisdom-root'
+	[ -n "$dev" ] || find_root MMC 'wisdom-root'
+fi
+[ -n "$dev" ] || no "no partition with a system"
+mkdir -p /newroot
+mount -o ro,noatime "$dev" /newroot || no "cannot mount $dev"
+[ -x /newroot/sbin/init ] || [ -L /newroot/sbin/init ] || { umount /newroot; no "no init on $dev"; }
+
+# Units of the Raspberry Pi image that expect Pi hardware, rewrite the card's
+# identity, or wait for a network. system.control outranks /etc.
+c=/run/systemd/system.control; u=/run/systemd/system; mkdir -p $c
+wisdom=; blkid "$dev" | grep -q 'LABEL="wisdom-root"' && wisdom=1
+[ -n "$wisdom" ] || for x in piradio-transmitter.service piradio-web.service raspotify.service \
+	rpi-eeprom-update.service sshswitch.service userconfig.service \
+	regenerate_ssh_host_keys.service cloud-init-local.service \
+	cloud-init-main.service cloud-init-network.service cloud-config.service \
+	cloud-final.service cloud-init-hotplugd.socket \
+	NetworkManager-wait-online.service dev-zram0.swap \
+	systemd-zram-setup@zram0.service rpi-setup-loop@var-swap.service; do
+	ln -s /dev/null "$c/$x"
+done
+mkdir -p "$u/serial-getty@ttyGS0.service.d" $u/sysinit.target.wants $u/multi-user.target.wants
+# A development system gets a root shell on the USB port, without a password.
+# A "wisdom-root" system asks for one, unless it has etc/wisdom/usb-root-shell.
+if [ -e /newroot/etc/wisdom/usb-root-shell ] || [ -z "$wisdom" ]; then cat > "$u/serial-getty@ttyGS0.service.d/wisdom.conf" <<'U'
+[Service]
+ExecStart=
+ExecStart=-/sbin/agetty --autologin root --keep-baud 115200 - linux
+U
+fi
+# A touch of the power key must not switch off: that loses the retained log.
+mkdir -p /run/systemd/logind.conf.d
+printf '[Login]\nHandlePowerKey=ignore\n' > /run/systemd/logind.conf.d/wisdom.conf
+# The internal eMMC stays read-only, also when it appears or is probed later,
+# except for the partition of a system that lives there. A partition can only be
+# written while the disk as a whole can.
+mkdir -p /run/udev/rules.d; keep=
+if [ -n "$wisdom" ] && [ "$(cat "/sys/class/block/$(echo "${dev##*/}" | sed 's/p[0-9]*$//')/device/type" 2>/dev/null)" = MMC ]; then
+	disk=${dev%p*}; blockdev --setrw "$disk"; blockdev --setrw "$dev"
+	keep="KERNEL!=\"${disk##*/}\", KERNEL!=\"${dev##*/}\", "
+fi
+echo "SUBSYSTEM==\"block\", KERNEL==\"mmcblk*\", ATTRS{type}==\"MMC\", ENV{UDISKS_IGNORE}=\"1\", ${keep}RUN+=\"/sbin/blockdev --setro /dev/%k\"" > /run/udev/rules.d/10-wisdom-emmc.rules
+# Keep the temperature guard, and the return to recovery if the boot hangs.
+mkdir -p /run/wisdom; cp /bin/wisdom-guard /run/wisdom/guard
+cat > $u/wisdom-guard.service <<'U'
+[Unit]
+Description=Project Wisdom temperature and boot guard
+DefaultDependencies=no
+Conflicts=shutdown.target
+[Service]
+ExecStart=/bin/sh /run/wisdom/guard
+Restart=always
+U
+cat > $u/wisdom-ready.service <<'U'
+[Unit]
+Description=Project Wisdom boot completed
+After=serial-getty@ttyGS0.service systemd-logind.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/touch /run/alive
+U
+ln -s ../wisdom-guard.service $u/sysinit.target.wants/
+ln -s ../wisdom-ready.service $u/multi-user.target.wants/
+log "starting the system on $dev"

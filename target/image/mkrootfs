@@ -1,0 +1,28 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Build a Debian 13 desktop for the tablet. Runs as root on an arm64 Debian,
+# such as the tablet itself.   usage: mkrootfs DIRECTORY [MIRROR]
+set -eu
+here=$(dirname "$(readlink -f "$0")"); r=$(readlink -m "$1"); m=${2:-http://deb.debian.org/debian}
+[ "$r" != / ] && [ -n "$r" ] || exit 1
+in_root() { env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root TERM=linux LC_ALL=C DEBIAN_FRONTEND=noninteractive chroot "$r" "$@"; }
+umount_all() { for d in dev/pts dev sys proc; do mountpoint -q "$r/$d" && umount "$r/$d"; done; :; }
+trap umount_all EXIT
+command -v debootstrap >/dev/null || { apt-get update; apt-get install -y --no-install-recommends debootstrap; }
+[ -e "$r/etc/debian_version" ] || debootstrap --arch=arm64 --variant=minbase trixie "$r" "$m"
+mount -t proc proc "$r/proc"; mount --rbind /sys "$r/sys"; mount --make-rslave "$r/sys"; mount --bind /dev "$r/dev"; mount -t devpts devpts "$r/dev/pts"
+trap 'umount -l "$r/dev/pts" "$r/dev" "$r/sys" "$r/proc" 2>/dev/null' EXIT
+# Nothing may start inside the directory while packages are being set up.
+printf '#!/bin/sh\nexit 101\n' > "$r/usr/sbin/policy-rc.d"; chmod 755 "$r/usr/sbin/policy-rc.d"
+cat > "$r/etc/apt/sources.list" <<L
+deb http://deb.debian.org/debian trixie main contrib non-free non-free-firmware
+deb http://deb.debian.org/debian trixie-updates main contrib non-free non-free-firmware
+deb http://security.debian.org/debian-security trixie-security main contrib non-free non-free-firmware
+L
+cp /etc/resolv.conf "$r/etc/resolv.conf.build"; rm -f "$r/etc/resolv.conf"; mv "$r/etc/resolv.conf.build" "$r/etc/resolv.conf"
+in_root apt-get update
+in_root apt-get -y dist-upgrade
+in_root apt-get install -y --no-install-recommends $(sed 's/#.*//' "$here/packages.txt")
+in_root apt-get clean
+rm -f "$r/usr/sbin/policy-rc.d"
+echo "rootfs ready: $(du -sxh "$r" | cut -f1)"

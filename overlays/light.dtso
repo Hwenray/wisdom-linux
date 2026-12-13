@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* VEML3328 light sensor on a GPIO bus, as in the vendor device tree. */
+/dts-v1/;
+/plugin/;
+
+#include <dt-bindings/gpio/gpio.h>
+
+&{/} {
+	i2c-light {
+		compatible = "i2c-gpio";
+		sda-gpios = <&gpg1 4 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		scl-gpios = <&gpg1 5 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		i2c-gpio,delay-us = <5>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		light-sensor@10 {
+			compatible = "vishay,veml3328";
+			reg = <0x10>;
+		};
+	};
+};

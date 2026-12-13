@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Wisdom <wisdom@localhost>
+Date: Sun, 13 Dec 2026 04:38:28 -0300
+Subject: [PATCH] dt-bindings: arm: samsung: add SM-P205 (wisdom)
+
+Galaxy Tab A 8.0 with S Pen (2019), Exynos 7904.
+
+---
+ .../devicetree/bindings/arm/samsung/samsung-boards.yaml          | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/Documentation/devicetree/bindings/arm/samsung/samsung-boards.yaml b/Documentation/devicetree/bindings/arm/samsung/samsung-boards.yaml
+index f8e20e602..e99fb5ac4 100644
+--- a/Documentation/devicetree/bindings/arm/samsung/samsung-boards.yaml
++++ b/Documentation/devicetree/bindings/arm/samsung/samsung-boards.yaml
+@@ -224,6 +224,7 @@ properties:
+         items:
+           - enum:
+               - samsung,jackpotlte              # Samsung Galaxy A8 (2018)
++              - samsung,wisdom                  # Samsung Galaxy Tab A 8.0 with S Pen (SM-P205)
+           - const: samsung,exynos7885
+ 
+       - description: Exynos850 based boards
+-- 
+2.51.0
+

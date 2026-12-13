@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Mali-G71 MP2 at the one clock and voltage S-Boot leaves it with: no
+ * operating points and no supply, so nothing here raises either.
+ */
+/dts-v1/;
+/plugin/;
+
+#include <dt-bindings/clock/exynos7885.h>
+
+&gpu {
+	assigned-clocks = <&cmu_g3d CLK_MOUT_G3D_PLL>,
+			  <&cmu_g3d CLK_MOUT_G3D_BUSD>;
+	assigned-clock-parents = <&cmu_g3d CLK_FOUT_G3D_PLL>,
+				 <&cmu_g3d CLK_MOUT_G3D_PLL>;
+	status = "okay";
+};

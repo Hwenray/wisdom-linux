@@ -1,0 +1,208 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Wisdom <wisdom@localhost>
+Date: Sun, 13 Dec 2026 04:58:23 -0300
+Subject: [PATCH] phy: exynos5-usbdrd: follow the vendor init on Exynos7885
+
+Enable the PLL_USB reference before the PHY reset, ungate the PHY controller
+registers, force the unused PIPE3 side idle and apply the high-speed tuning.
+Order and values come from the SM-P205 vendor kernel and device tree. The
+ztOS port to the Galaxy M20 (same SoC) reports that each of these was needed.
+
+Build-tested only.
+
+---
+ .../bindings/phy/samsung,usb3-drd-phy.yaml    |  25 +++-
+ arch/arm64/boot/dts/exynos/exynos7885.dtsi    |   6 +-
+ drivers/phy/samsung/phy-exynos5-usbdrd.c      | 107 +++++++++++++++++-
+ 3 files changed, 131 insertions(+), 7 deletions(-)
+
+diff --git a/Documentation/devicetree/bindings/phy/samsung,usb3-drd-phy.yaml b/Documentation/devicetree/bindings/phy/samsung,usb3-drd-phy.yaml
+index 53608cc60..4af615026 100644
+--- a/Documentation/devicetree/bindings/phy/samsung,usb3-drd-phy.yaml
++++ b/Documentation/devicetree/bindings/phy/samsung,usb3-drd-phy.yaml
+@@ -220,7 +220,6 @@ allOf:
+               - samsung,exynos5250-usbdrd-phy
+               - samsung,exynos5420-usbdrd-phy
+               - samsung,exynos7870-usbdrd-phy
+-              - samsung,exynos7885-usbdrd-phy
+               - samsung,exynos850-usbdrd-phy
+               - samsung,exynos990-usbdrd-phy
+     then:
+@@ -240,6 +239,30 @@ allOf:
+         reg-names:
+           maxItems: 1
+ 
++  - if:
++      properties:
++        compatible:
++          contains:
++            const: samsung,exynos7885-usbdrd-phy
++    then:
++      properties:
++        clocks:
++          minItems: 4
++          maxItems: 4
++
++        clock-names:
++          items:
++            - const: phy
++            - const: ref
++            - const: phy30_0
++            - const: phy30_1
++
++        reg:
++          maxItems: 1
++
++        reg-names:
++          maxItems: 1
++
+ unevaluatedProperties: false
+ 
+ examples:
+diff --git a/arch/arm64/boot/dts/exynos/exynos7885.dtsi b/arch/arm64/boot/dts/exynos/exynos7885.dtsi
+index caeda6c64..9e96fc015 100644
+--- a/arch/arm64/boot/dts/exynos/exynos7885.dtsi
++++ b/arch/arm64/boot/dts/exynos/exynos7885.dtsi
+@@ -1009,8 +1009,10 @@ usbdrd_phy: phy@135d0000 {
+ 			compatible = "samsung,exynos7885-usbdrd-phy";
+ 			reg = <0x135d0000 0x100>;
+ 			clocks = <&cmu_fsys CLK_FSYS_USB30DRD_ACLK_20PHYCTRL>,
+-				 <&cmu_fsys CLK_FSYS_USB20PHY_CLKCORE>;
+-			clock-names = "phy", "ref";
++				 <&cmu_fsys CLK_FSYS_USB20PHY_CLKCORE>,
++				 <&cmu_fsys CLK_FSYS_USB30DRD_ACLK_30PHYCTRL_0>,
++				 <&cmu_fsys CLK_FSYS_USB30DRD_ACLK_30PHYCTRL_1>;
++			clock-names = "phy", "ref", "phy30_0", "phy30_1";
+ 			samsung,pmu-syscon = <&pmu_system_controller>;
+ 			#phy-cells = <1>;
+ 			status = "disabled";
+diff --git a/drivers/phy/samsung/phy-exynos5-usbdrd.c b/drivers/phy/samsung/phy-exynos5-usbdrd.c
+index 3e57a80d9..1840406ae 100644
+--- a/drivers/phy/samsung/phy-exynos5-usbdrd.c
++++ b/drivers/phy/samsung/phy-exynos5-usbdrd.c
+@@ -1629,6 +1629,66 @@ static int exynos850_usbdrd_phy_exit(struct phy *phy)
+ 	return 0;
+ }
+ 
++/*
++ * The reference clock is PLL_USB, which is off until it is enabled. Unlike the
++ * Exynos850's oscillator it has to run before the PHY leaves reset, or the PHY
++ * PLL does not start. Follow the vendor driver: isolation off, clocks on, then
++ * reset.
++ */
++static int exynos7885_usbdrd_phy_init(struct phy *phy)
++{
++	struct phy_usb_instance *inst = phy_get_drvdata(phy);
++	struct exynos5_usbdrd_phy *phy_drd = to_usbdrd_phy(inst);
++	int ret;
++
++	ret = clk_bulk_prepare_enable(phy_drd->drv_data->n_core_clks,
++				      phy_drd->core_clks);
++	if (ret)
++		return ret;
++
++	inst->phy_cfg->phy_isol(inst, false);
++
++	ret = exynos850_usbdrd_phy_init(phy);
++	if (ret) {
++		inst->phy_cfg->phy_isol(inst, true);
++		clk_bulk_disable_unprepare(phy_drd->drv_data->n_core_clks,
++					   phy_drd->core_clks);
++	}
++
++	return ret;
++}
++
++static int exynos7885_usbdrd_phy_exit(struct phy *phy)
++{
++	struct phy_usb_instance *inst = phy_get_drvdata(phy);
++	struct exynos5_usbdrd_phy *phy_drd = to_usbdrd_phy(inst);
++	int ret;
++
++	ret = exynos850_usbdrd_phy_exit(phy);
++	if (ret)
++		return ret;
++
++	clk_bulk_disable_unprepare(phy_drd->drv_data->n_core_clks,
++				   phy_drd->core_clks);
++
++	return 0;
++}
++
++/* The controller is USB 3 capable, but the SoC has no SuperSpeed PHY for it. */
++static void exynos7885_usbdrd_utmi_init(struct exynos5_usbdrd_phy *phy_drd)
++{
++	exynos850_usbdrd_utmi_init(phy_drd);
++	exynos5_usbdrd_usb_v3p1_pipe_override(phy_drd);
++}
++
++static const struct phy_ops exynos7885_usbdrd_phy_ops = {
++	.init		= exynos7885_usbdrd_phy_init,
++	.exit		= exynos7885_usbdrd_phy_exit,
++	.power_on	= exynos5_usbdrd_phy_power_on,
++	.power_off	= exynos5_usbdrd_phy_power_off,
++	.owner		= THIS_MODULE,
++};
++
+ static const struct phy_ops exynos850_usbdrd_phy_ops = {
+ 	.init		= exynos850_usbdrd_phy_init,
+ 	.exit		= exynos850_usbdrd_phy_exit,
+@@ -2019,12 +2079,51 @@ static const struct exynos5_usbdrd_phy_drvdata exynos7870_usbdrd_phy = {
+ 	.n_regulators		= ARRAY_SIZE(exynos5_regulator_names),
+ };
+ 
++static const struct exynos5_usbdrd_phy_config phy_cfg_exynos7885[] = {
++	{
++		.id		= EXYNOS5_DRDPHY_UTMI,
++		.phy_isol	= exynos5_usbdrd_phy_isol,
++		.phy_init	= exynos7885_usbdrd_utmi_init,
++	},
++};
++
++/* The last two gate the PHY controller's registers. */
++static const char * const exynos7885_clk_names[] = {
++	"phy", "phy30_0", "phy30_1",
++};
++
++/* Device mode values of the SM-P205's vendor device tree */
++static const struct exynos5_usbdrd_phy_tuning exynos7885_tunes_utmi_postinit[] = {
++	PHY_TUNING_ENTRY_PHY(EXYNOS850_DRD_HSPPARACON,
++			     (HSPPARACON_TXVREF | HSPPARACON_TXRISE |
++			      HSPPARACON_TXRES | HSPPARACON_TXPREEMPPULSE |
++			      HSPPARACON_TXPREEMPAMP | HSPPARACON_TXHSXV |
++			      HSPPARACON_TXFSLS | HSPPARACON_SQRX |
++			      HSPPARACON_OTG | HSPPARACON_COMPDIS),
++			     (FIELD_PREP_CONST(HSPPARACON_TXVREF, 15) |
++			      FIELD_PREP_CONST(HSPPARACON_TXRISE, 3) |
++			      FIELD_PREP_CONST(HSPPARACON_TXRES, 3) |
++			      FIELD_PREP_CONST(HSPPARACON_TXPREEMPPULSE, 0) |
++			      FIELD_PREP_CONST(HSPPARACON_TXPREEMPAMP, 3) |
++			      FIELD_PREP_CONST(HSPPARACON_TXHSXV, 3) |
++			      FIELD_PREP_CONST(HSPPARACON_TXFSLS, 3) |
++			      FIELD_PREP_CONST(HSPPARACON_SQRX, 7) |
++			      FIELD_PREP_CONST(HSPPARACON_OTG, 2) |
++			      FIELD_PREP_CONST(HSPPARACON_COMPDIS, 7))),
++	PHY_TUNING_ENTRY_LAST
++};
++
++static const struct exynos5_usbdrd_phy_tuning *exynos7885_tunes[PTS_MAX] = {
++	[PTS_UTMI_POSTINIT] = exynos7885_tunes_utmi_postinit,
++};
++
+ static const struct exynos5_usbdrd_phy_drvdata exynos7885_usbdrd_phy = {
+-	.phy_cfg                = phy_cfg_exynos850,
+-	.phy_ops                = &exynos850_usbdrd_phy_ops,
++	.phy_cfg                = phy_cfg_exynos7885,
++	.phy_ops                = &exynos7885_usbdrd_phy_ops,
++	.phy_tunes              = exynos7885_tunes,
+ 	.pmu_offset_usbdrd0_phy = EXYNOS7885_PHY_CTRL_USB20,
+-	.clk_names		= exynos5_clk_names,
+-	.n_clks			= ARRAY_SIZE(exynos5_clk_names),
++	.clk_names		= exynos7885_clk_names,
++	.n_clks			= ARRAY_SIZE(exynos7885_clk_names),
+ 	.core_clk_names		= exynos5_core_clk_names,
+ 	.n_core_clks		= ARRAY_SIZE(exynos5_core_clk_names),
+ 	.regulator_names	= exynos5_regulator_names,
+-- 
+2.51.0
+

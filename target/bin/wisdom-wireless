@@ -1,0 +1,24 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Start Wi-Fi and Bluetooth. The firmware is Samsung's: see docs/FIRMWARE.md.
+B=/opt/wisdom; L=$B/bin/wisdom-load
+[ -d $B/firmware ] || { echo "no firmware in $B/firmware, see docs/FIRMWARE.md"; exit 1; }
+rm -f /run/NetworkManager/conf.d/99-wisdom-nowifi.conf
+printf %s $B/firmware >/sys/module/firmware_class/parameters/path
+[ -d /sys/bus/platform/devices/120c0000.wlbt ] || $L wlbt.dtbo || exit 1
+$L zrn-wlbt || exit 1
+D=/sys/bus/platform/devices/120c0000.wlbt
+
+# S-Boot leaves the block half powered: the first attempts only reset it.
+i=0
+while ! grep -q '^started' $D/boot; do
+	i=$((i + 1)); [ $i -le 4 ] || { echo "firmware did not start"; exit 1; }
+	echo 1 2>/dev/null >$D/boot; grep -q '^started' $D/boot && break
+	echo 0 2>/dev/null >$D/boot; sleep 1
+done
+
+# Bluetooth asks for these ciphers by name, so nothing else loads them.
+for m in ecb cmac aes_generic ecdh_generic; do modprobe -q $m; done
+$L scsc_wlan && $L scsc_bt || exit 1
+sleep 2; rfkill unblock bluetooth; ip link set wlan0 up
+echo "wlan0: $(cat /sys/class/net/wlan0/operstate), bluetooth: $(ls /sys/class/bluetooth)"

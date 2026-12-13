@@ -1,0 +1,15 @@
+[Unit]
+Description=Project Wisdom peripherals
+# The console comes first, so that a failure here never locks the owner out.
+After=wisdom-ready.service wisdom-display.service
+ConditionPathExists=/sys/firmware/devicetree/base/compatible
+ConditionPathExists=/opt/wisdom/bin/wisdom-devices
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=90
+ExecStart=/opt/wisdom/bin/wisdom-devices
+
+[Install]
+WantedBy=multi-user.target

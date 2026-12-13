@@ -1,0 +1,274 @@
+From e7b6430c0b7d24bfc356aedafc22fff36aec83ac Mon Sep 17 00:00:00 2001
+From: Project Wisdom <wisdom@localhost>
+Date: Sun, 13 Dec 2026 12:30:29 -0300
+Subject: [PATCH] arm64: dts: exynos7885-wisdom: add CPU voltage and frequency
+ levels
+
+The bootloader leaves the A73s at 1352 MHz and the A53s at 1014 MHz. Add
+the levels of its ECT up to the vendor kernel's limits, with the voltages
+for ASV group 7 that this unit's fuses name, and the BUCK2 and BUCK3
+supplies. The rails cannot go above what the highest level needs.
+
+Tested on the tablet: verified work on all cores for seven minutes, with
+about 7000 level changes, and no wrong result.
+
+---
+ .../boot/dts/exynos/exynos7885-wisdom.dts     | 242 ++++++++++++++++++
+ 1 file changed, 242 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/exynos/exynos7885-wisdom.dts b/arch/arm64/boot/dts/exynos/exynos7885-wisdom.dts
+index 87b097510..43bec6a79 100644
+--- a/arch/arm64/boot/dts/exynos/exynos7885-wisdom.dts
++++ b/arch/arm64/boot/dts/exynos/exynos7885-wisdom.dts
+@@ -217,6 +217,248 @@ gnss@ffc00000 {
+ 	};
+ };
+ 
++/*
++ * CPU levels of the bootloader's ECT, with the voltages of its newest table
++ * for ASV group 7, which is what this unit's fuses say. Other units can need
++ * other voltages: cpufreq-dt is only loaded after the wisdom-dvfs module has
++ * compared the fuses. The highest levels are those of the vendor kernel, and
++ * the rails cannot be set above what the highest level needs.
++ *
++ * Both A53 clusters share BUCK3, so their levels give a range and the
++ * regulator follows the higher request.
++ */
++/ {
++	cpucl0_opp_table: opp-table-cpucl0 {
++		compatible = "operating-points-v2";
++		opp-shared;
++
++		opp-936000000 {
++			opp-hz = /bits/ 64 <936000000>;
++			opp-microvolt = <725000 725000 1006250>;
++			clock-latency-ns = <2000000>;
++		};
++
++		opp-1144000000 {
++			opp-hz = /bits/ 64 <1144000000>;
++			opp-microvolt = <781250 781250 1006250>;
++			clock-latency-ns = <2000000>;
++		};
++
++		opp-1352000000 {
++			opp-hz = /bits/ 64 <1352000000>;
++			opp-microvolt = <850000 850000 1006250>;
++			clock-latency-ns = <2000000>;
++		};
++
++		opp-1560000000 {
++			opp-hz = /bits/ 64 <1560000000>;
++			opp-microvolt = <918750 918750 1006250>;
++			clock-latency-ns = <2000000>;
++		};
++
++		opp-1664000000 {
++			opp-hz = /bits/ 64 <1664000000>;
++			opp-microvolt = <962500 962500 1006250>;
++			clock-latency-ns = <2000000>;
++		};
++
++		opp-1768000000 {
++			opp-hz = /bits/ 64 <1768000000>;
++			opp-microvolt = <1006250 1006250 1006250>;
++			clock-latency-ns = <2000000>;
++		};
++	};
++
++	cpucl1_opp_table: opp-table-cpucl1 {
++		compatible = "operating-points-v2";
++		opp-shared;
++
++		opp-546000000 {
++			opp-hz = /bits/ 64 <546000000>;
++			opp-microvolt = <637500 637500 993750>;
++			clock-latency-ns = <2000000>;
++		};
++
++		opp-676000000 {
++			opp-hz = /bits/ 64 <676000000>;
++			opp-microvolt = <675000 675000 993750>;
++			clock-latency-ns = <2000000>;
++		};
++
++		opp-1014000000 {
++			opp-hz = /bits/ 64 <1014000000>;
++			opp-microvolt = <775000 775000 993750>;
++			clock-latency-ns = <2000000>;
++		};
++
++		opp-1144000000 {
++			opp-hz = /bits/ 64 <1144000000>;
++			opp-microvolt = <818750 818750 993750>;
++			clock-latency-ns = <2000000>;
++		};
++
++		opp-1248000000 {
++			opp-hz = /bits/ 64 <1248000000>;
++			opp-microvolt = <862500 862500 993750>;
++			clock-latency-ns = <2000000>;
++		};
++
++		opp-1352000000 {
++			opp-hz = /bits/ 64 <1352000000>;
++			opp-microvolt = <887500 887500 993750>;
++			clock-latency-ns = <2000000>;
++		};
++
++		opp-1482000000 {
++			opp-hz = /bits/ 64 <1482000000>;
++			opp-microvolt = <950000 950000 993750>;
++			clock-latency-ns = <2000000>;
++		};
++
++		opp-1586000000 {
++			opp-hz = /bits/ 64 <1586000000>;
++			opp-microvolt = <993750 993750 993750>;
++			clock-latency-ns = <2000000>;
++		};
++	};
++
++	cpucl2_opp_table: opp-table-cpucl2 {
++		compatible = "operating-points-v2";
++		opp-shared;
++
++		opp-546000000 {
++			opp-hz = /bits/ 64 <546000000>;
++			opp-microvolt = <637500 637500 993750>;
++			clock-latency-ns = <2000000>;
++		};
++
++		opp-676000000 {
++			opp-hz = /bits/ 64 <676000000>;
++			opp-microvolt = <675000 675000 993750>;
++			clock-latency-ns = <2000000>;
++		};
++
++		opp-1014000000 {
++			opp-hz = /bits/ 64 <1014000000>;
++			opp-microvolt = <775000 775000 993750>;
++			clock-latency-ns = <2000000>;
++		};
++
++		opp-1144000000 {
++			opp-hz = /bits/ 64 <1144000000>;
++			opp-microvolt = <818750 818750 993750>;
++			clock-latency-ns = <2000000>;
++		};
++
++		opp-1248000000 {
++			opp-hz = /bits/ 64 <1248000000>;
++			opp-microvolt = <862500 862500 993750>;
++			clock-latency-ns = <2000000>;
++		};
++
++		opp-1352000000 {
++			opp-hz = /bits/ 64 <1352000000>;
++			opp-microvolt = <887500 887500 993750>;
++			clock-latency-ns = <2000000>;
++		};
++
++		opp-1482000000 {
++			opp-hz = /bits/ 64 <1482000000>;
++			opp-microvolt = <950000 950000 993750>;
++			clock-latency-ns = <2000000>;
++		};
++
++		opp-1586000000 {
++			opp-hz = /bits/ 64 <1586000000>;
++			opp-microvolt = <993750 993750 993750>;
++			clock-latency-ns = <2000000>;
++		};
++	};
++
++	/* S2MPU08 BUCK2 and BUCK3, voltage set over ACPM */
++	vdd_cpucl0: regulator-vdd-cpucl0 {
++		compatible = "samsung,s2mpu08-acpm-buck2";
++		samsung,acpm-ipc = <&acpm_ipc 2>;
++		regulator-name = "vdd_cpucl0";
++		regulator-min-microvolt = <725000>;
++		regulator-max-microvolt = <1006250>;
++	};
++
++	vdd_cpucl12: regulator-vdd-cpucl12 {
++		compatible = "samsung,s2mpu08-acpm-buck3";
++		samsung,acpm-ipc = <&acpm_ipc 2>;
++		regulator-name = "vdd_cpucl12";
++		regulator-min-microvolt = <637500>;
++		regulator-max-microvolt = <993750>;
++	};
++};
++
++&cpu0 {
++	cpu-supply = <&vdd_cpucl12>;
++	operating-points-v2 = <&cpucl1_opp_table>;
++};
++
++&cpu1 {
++	cpu-supply = <&vdd_cpucl12>;
++	operating-points-v2 = <&cpucl1_opp_table>;
++};
++
++&cpu2 {
++	cpu-supply = <&vdd_cpucl12>;
++	operating-points-v2 = <&cpucl1_opp_table>;
++};
++
++&cpu3 {
++	cpu-supply = <&vdd_cpucl12>;
++	operating-points-v2 = <&cpucl1_opp_table>;
++};
++
++&cpu4 {
++	cpu-supply = <&vdd_cpucl12>;
++	operating-points-v2 = <&cpucl2_opp_table>;
++};
++
++&cpu5 {
++	cpu-supply = <&vdd_cpucl12>;
++	operating-points-v2 = <&cpucl2_opp_table>;
++};
++
++&cpu6 {
++	cpu-supply = <&vdd_cpucl0>;
++	operating-points-v2 = <&cpucl0_opp_table>;
++};
++
++&cpu7 {
++	cpu-supply = <&vdd_cpucl0>;
++	operating-points-v2 = <&cpucl0_opp_table>;
++};
++
++/*
++ * While a cluster PLL relocks, run the cluster from the CMU_TOP switching
++ * clock instead of the 26 MHz oscillator. Each rate stays below the
++ * cluster's lowest level, so any voltage set here covers it.
++ */
++&cmu_cpucl0 {
++	assigned-clocks = <&cmu_top CLK_DOUT_CPUCL0_SWITCH>,
++			  <&cmu_cpucl0 CLK_MOUT_CPUCL_SWITCH_USER>;
++	assigned-clock-parents = <0>, <&cmu_top CLK_DOUT_CPUCL0_SWITCH>;
++	assigned-clock-rates = <533000000>, <0>;
++};
++
++&cmu_cpucl1 {
++	assigned-clocks = <&cmu_top CLK_DOUT_CPUCL1_SWITCH>,
++			  <&cmu_cpucl1 CLK_MOUT_CPUCL_SWITCH_USER>;
++	assigned-clock-parents = <0>, <&cmu_top CLK_DOUT_CPUCL1_SWITCH>;
++	assigned-clock-rates = <399750000>, <0>;
++};
++
++&cmu_cpucl2 {
++	assigned-clocks = <&cmu_top CLK_DOUT_CPUCL2_SWITCH>,
++			  <&cmu_cpucl2 CLK_MOUT_CPUCL_SWITCH_USER>;
++	assigned-clock-parents = <0>, <&cmu_top CLK_DOUT_CPUCL2_SWITCH>;
++	assigned-clock-rates = <399750000>, <0>;
++};
++
+ &i2c_1 {
+ 	status = "okay";
+ 
+-- 
+2.51.0
+

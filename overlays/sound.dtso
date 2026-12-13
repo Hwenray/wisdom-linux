@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Audio DSP, COD3035X codec (headphones, microphones) and TFA9872 speaker
+ * amplifier. Addresses and buses are those of the vendor device tree.
+ */
+/dts-v1/;
+/plugin/;
+
+&{/} {
+	/* In the S2MPU08 package, reached through the power firmware. */
+	hp_codec: audio-codec {
+		compatible = "samsung,cod3035x";
+		samsung,acpm-ipc = <&acpm_ipc 2>;
+		clocks = <&abox>;
+		clock-names = "mclk";
+		#sound-dai-cells = <0>;
+	};
+
+	sound {
+		compatible = "samsung,wisdom-audio";
+		model = "Galaxy Tab A 8.0 S Pen";
+		samsung,audio-cpu = <&abox_audio>;
+		samsung,audio-codec = <&hp_codec>;
+		samsung,audio-amplifier = <&spk_amp>;
+		/* Which input carries which microphone is still to be measured. */
+		audio-routing = "Headphone", "HPOUT",
+				"Speaker", "SPKOUT",
+				"IN1L", "Main Mic",
+				"Main Mic", "MICBIAS1",
+				"IN2L", "Second Mic",
+				"Second Mic", "MICBIAS1";
+	};
+};
+
+&i2c_3 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	samsung,i2c-max-bus-freq = <400000>;
+	status = "okay";
+
+	spk_amp: audio-codec@34 {
+		compatible = "nxp,tfa9872";
+		reg = <0x34>;
+		#sound-dai-cells = <0>;
+	};
+};
+
+&sysmmu_abox {
+	status = "okay";
+};
+
+&abox {
+	status = "okay";
+	memory-region = <&abox_mem>, <&abox_pcm_mem>;
+	samsung,bootargs = "init=ab0x vss=0";
+	samsung,bootargs-offset = <0x22e00>;
+	pinctrl-names = "active", "idle";
+	pinctrl-0 = <&aud_codec_mclk &aud_codec_bus &aud_spk_bus &aud_loopback_bus>;
+	pinctrl-1 = <&aud_codec_mclk_idle &aud_codec_bus_idle &aud_spk_bus_idle
+		     &aud_loopback_bus_idle>;
+
+	abox_audio: abox-audio {
+		compatible = "samsung,exynos7885-abox-audio";
+		#sound-dai-cells = <1>;
+	};
+
+	firmware-ap-audio {
+		samsung,name = "postmarketos/AP_AUDIO_SLSI.bin";
+		samsung,area = <1>;
+		samsung,offset = <0x7f0000>;
+	};
+
+	firmware-ap-barge-in {
+		samsung,name = "postmarketos/APBargeIn_AUDIO_SLSI.bin";
+		samsung,area = <1>;
+		samsung,offset = <0x7ec000>;
+	};
+};

@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Cameras: S5K5E9 (front) and S5K4HA (rear, with a DW9808 focus motor).
+ * Enables, resets, addresses and the rear lane count come from the vendor
+ * device tree. Link frequencies and the front lane count are those of the
+ * SM-T510, whose sensor register tables this kernel's driver carries.
+ */
+/dts-v1/;
+/plugin/;
+
+#include <dt-bindings/clock/exynos7885.h>
+#include <dt-bindings/gpio/gpio.h>
+
+#define CAM_RAIL(label, uv, ...)				\
+	label: regulator-##label {				\
+		compatible = "regulator-fixed";			\
+		regulator-name = #label;			\
+		regulator-min-microvolt = <uv>;			\
+		regulator-max-microvolt = <uv>;			\
+		gpio = <__VA_ARGS__ GPIO_ACTIVE_HIGH>;		\
+		enable-active-high;				\
+	}
+
+&{/} {
+	CAM_RAIL(cam_vio, 1800000, &gpg3 0);
+	CAM_RAIL(rcam_vana, 2800000, &gpg2 3);
+	CAM_RAIL(rcam_vdig, 1200000, &gpp6 4);
+	CAM_RAIL(rcam_vaf, 2800000, &gpg2 2);
+	CAM_RAIL(fcam_vana, 2800000, &gpg2 5);
+	/* gpg2-4 on the SM-T510 */
+	CAM_RAIL(fcam_vdig, 1200000, &gpg2 1);
+};
+
+&hsi2c_0 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	clock-frequency = <400000>;
+	status = "okay";
+
+	camera@2d {
+		compatible = "samsung,s5k5e9";
+		reg = <0x2d>;
+		clocks = <&cmu_top CLK_DOUT_CIS_CLK1>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&cam_mclk1>;
+		reset-gpios = <&gpg3 5 GPIO_ACTIVE_LOW>;
+		vdig-supply = <&fcam_vdig>;
+		vana-supply = <&fcam_vana>;
+		vio-supply = <&cam_vio>;
+		orientation = <0>;
+
+		port {
+			fcam_out: endpoint {
+				remote-endpoint = <&csis0_in>;
+				data-lanes = <1 2>;
+				link-frequencies = /bits/ 64 <468000000>;
+			};
+		};
+	};
+};
+
+&hsi2c_1 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	clock-frequency = <400000>;
+	status = "okay";
+
+	camera@2d {
+		compatible = "samsung,s5k4ha";
+		reg = <0x2d>;
+		clocks = <&cmu_top CLK_DOUT_CIS_CLK0>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&cam_mclk0>;
+		reset-gpios = <&gpg3 4 GPIO_ACTIVE_LOW>;
+		vana-supply = <&rcam_vana>;
+		vdig-supply = <&rcam_vdig>;
+		vio-supply = <&cam_vio>;
+		orientation = <1>;
+		lens-focus = <&rcam_vcm>;
+
+		port {
+			rcam_out: endpoint {
+				remote-endpoint = <&csis1_in>;
+				data-lanes = <1 2 3 4>;
+				link-frequencies = /bits/ 64 <335400000>;
+			};
+		};
+	};
+};
+
+&hsi2c_2 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	clock-frequency = <400000>;
+	status = "okay";
+
+	rcam_vcm: camera-lens@c {
+		compatible = "dongwoon,dw9808", "dongwoon,dw9768";
+		reg = <0x0c>;
+		vin-supply = <&cam_vio>;
+		vdd-supply = <&rcam_vaf>;
+		dongwoon,aac-mode = <3>;
+		dongwoon,clock-presc = <1>;
+		dongwoon,aac-timing = <0x36>;
+	};
+};
+
+&csis0 {
+	status = "okay";
+
+	port {
+		csis0_in: endpoint {
+			remote-endpoint = <&fcam_out>;
+			data-lanes = <1 2>;
+		};
+	};
+};
+
+&csis1 {
+	status = "okay";
+
+	port {
+		csis1_in: endpoint {
+			remote-endpoint = <&rcam_out>;
+			data-lanes = <1 2 3 4>;
+		};
+	};
+};

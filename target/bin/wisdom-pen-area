@@ -1,0 +1,25 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# For a pen digitizer that is partly dead: stretch the part that still works
+# over the whole screen. It counts from the next start of the desktop on.
+#
+# usage: wisdom-pen-area X0 X1 Y0 Y1 | off
+# The numbers are per cent of the portrait panel: "58.5 100 0 100" means that
+# only the right 41.5 % of its width answers.
+f=/etc/X11/xorg.conf.d/90-wisdom-pen-area.conf
+[ "$1" = off ] && { rm -f $f; exit; }
+[ $# = 4 ] || { sed -n '3,10s/^# \{0,1\}//p' "$0"; exit 1; }
+# Panel (x, y) becomes screen (y, 1 - x), as "Rotate" "right" does.
+m=$(awk -v a="$1" -v b="$2" -v c="$3" -v d="$4" 'BEGIN {
+	if (b - a < 10 || d - c < 10 || a < 0 || c < 0 || b > 100 || d > 100) exit 1
+	w = (b - a) / 100; h = (d - c) / 100
+	printf "0 %.5f %.5f %.5f 0 %.5f 0 0 1", 1 / h, -c / 100 / h, -1 / w, 1 + a / 100 / w }') ||
+	{ echo "bad area"; exit 1; }
+cat > $f <<C
+# Written by wisdom-pen-area $*
+Section "InputClass"
+	Identifier "pen area"
+	MatchIsTablet "on"
+	Option "TransformationMatrix" "$m"
+EndSection
+C

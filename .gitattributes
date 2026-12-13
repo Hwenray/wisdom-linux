@@ -1,0 +1,19 @@
+# Normalise text to LF; shell scripts, the initramfs and the patches break with
+# CRLF line endings.
+* text=auto eol=lf
+
+*.sh text eol=lf
+/scripts/** text eol=lf
+/tests/** text eol=lf
+/configs/** text eol=lf
+/initramfs/** text eol=lf
+*.ps1 text eol=lf
+*.md text eol=lf
+LICENSE text eol=lf
+
+# Patch files are applied byte for byte.
+/patches/** -text
+
+# Binary assets.
+*.jpg binary
+*.png binary

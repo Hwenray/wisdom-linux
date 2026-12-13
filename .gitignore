@@ -1,0 +1,25 @@
+# Fetched by scripts/setup-env.sh at pinned revisions
+/upstream/
+
+# Third-party trees cloned for local builds (see docs/BUILD.md)
+/research/
+
+# Build products, downloads and logs
+/build/
+*.o
+*.ko
+*.dtb.tmp
+__pycache__/
+*.pyc
+
+# Firmware extracted from a user's own tablet; never versioned
+/firmware/
+*.hcf
+
+# Root file systems and flashable images are never versioned
+/rootfs/*
+!/rootfs/README.md
+*-UNVALIDATED.img
+
+# Unredacted device data (serial number, chip id)
+*.original

@@ -1,0 +1,391 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Wisdom <wisdom@localhost>
+Date: Sun, 13 Dec 2026 04:38:31 -0300
+Subject: [PATCH] arm64: dts: exynos: add Samsung SM-P205 (wisdom)
+
+First-boot description of the Galaxy Tab A 8.0 with S Pen (2019): memory and
+firmware reservations, inherited framebuffer, keys, eMMC, UART and the USB
+gadget, plus a separate device tree that adds the microSD slot and the two
+PMIC regulators it needs.
+
+The ramoops zone has the address and layout of the stock kernel's, so that a
+stock system can read the console of a failed boot.
+
+Build-tested only; never booted.
+
+---
+ arch/arm64/boot/dts/exynos/Makefile           |   2 +
+ .../boot/dts/exynos/exynos7885-wisdom-sd.dts  |  57 ++++
+ .../boot/dts/exynos/exynos7885-wisdom.dts     | 283 ++++++++++++++++++
+ 3 files changed, 342 insertions(+)
+ create mode 100644 arch/arm64/boot/dts/exynos/exynos7885-wisdom-sd.dts
+ create mode 100644 arch/arm64/boot/dts/exynos/exynos7885-wisdom.dts
+
+diff --git a/arch/arm64/boot/dts/exynos/Makefile b/arch/arm64/boot/dts/exynos/Makefile
+index a607503e4..48ee86d42 100644
+--- a/arch/arm64/boot/dts/exynos/Makefile
++++ b/arch/arm64/boot/dts/exynos/Makefile
+@@ -12,6 +12,8 @@ dtb-$(CONFIG_ARCH_EXYNOS) += \
+ 	exynos7870-on7xelte.dtb		\
+ 	exynos7884b-a10.dtb		\
+ 	exynos7885-jackpotlte.dtb	\
++	exynos7885-wisdom.dtb		\
++	exynos7885-wisdom-sd.dtb	\
+ 	exynos7904-t510.dtb		\
+ 	exynos7885-xcover4s.dtb		\
+ 	exynos850-e850-96.dtb		\
+diff --git a/arch/arm64/boot/dts/exynos/exynos7885-wisdom-sd.dts b/arch/arm64/boot/dts/exynos/exynos7885-wisdom-sd.dts
+new file mode 100644
+index 000000000..6e01d4593
+--- /dev/null
++++ b/arch/arm64/boot/dts/exynos/exynos7885-wisdom-sd.dts
+@@ -0,0 +1,57 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * SM-P205 (wisdom), second bring-up stage: microSD slot.
++ *
++ * EXPERIMENTAL: never booted. Separate from the first-boot profile because it
++ * sends regulator requests to the power-management firmware (ACPM).
++ */
++
++#include "exynos7885-wisdom.dts"
++
++/ {
++	/* S2MPU08 LDO35 and LDO2. The vendor tree runs the card at 3.0 V. */
++	vmmc_sd: regulator-vmmc-sd {
++		compatible = "samsung,s2mpu08-acpm-ldo35";
++		samsung,acpm-ipc = <&acpm_ipc 2>;
++		regulator-name = "vmmc_sd";
++		regulator-min-microvolt = <3000000>;
++		regulator-max-microvolt = <3000000>;
++	};
++
++	vqmmc_sd: regulator-vqmmc-sd {
++		compatible = "samsung,s2mpu08-acpm-ldo2";
++		samsung,acpm-ipc = <&acpm_ipc 2>;
++		regulator-name = "vqmmc_sd";
++		regulator-min-microvolt = <1800000>;
++		regulator-max-microvolt = <3000000>;
++	};
++};
++
++&mmc_2 {
++	status = "okay";
++	bus-width = <4>;
++	cap-sd-highspeed;
++	sd-uhs-sdr12;
++	sd-uhs-sdr25;
++	sd-uhs-sdr50;
++	disable-wp;
++	cd-gpios = <&gpa0 7 GPIO_ACTIVE_LOW>;
++	card-detect-delay = <200>;
++	vmmc-supply = <&vmmc_sd>;
++	vqmmc-supply = <&vqmmc_sd>;
++	clock-frequency = <800000000>;
++	samsung,dw-mshc-ciu-div = <3>;
++	samsung,dw-mshc-sdr-timing = <0 2>;
++	samsung,dw-mshc-ddr-timing = <1 2>;
++	pinctrl-names = "default";
++	pinctrl-0 = <&sd2_clk &sd2_cmd &sd2_bus1 &sd2_bus4 &sd2_cd>;
++};
++
++&pinctrl_alive {
++	sd2_cd: sd2-cd-pins {
++		samsung,pins = "gpa0-7";
++		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
++		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
++		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
++	};
++};
+diff --git a/arch/arm64/boot/dts/exynos/exynos7885-wisdom.dts b/arch/arm64/boot/dts/exynos/exynos7885-wisdom.dts
+new file mode 100644
+index 000000000..1d7c902d1
+--- /dev/null
++++ b/arch/arm64/boot/dts/exynos/exynos7885-wisdom.dts
+@@ -0,0 +1,283 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Samsung Galaxy Tab A 8.0 with S Pen (2019), SM-P205 (wisdom)
++ * Exynos 7904, described as Exynos7885 like the other boards of the family.
++ *
++ * EXPERIMENTAL: never booted. First-boot profile: CPUs, memory, inherited
++ * framebuffer, keys, eMMC, UART and USB gadget. Nothing here changes a
++ * regulator, a CPU or GPU frequency, a thermal limit or the charger.
++ *
++ * Every board value comes from the vendor device tree of this unit, the stock
++ * boot log, or the vendor kernel source; see docs/DEVICE-TREE-PORT.md in the
++ * Project Wisdom repository for the evidence of each one.
++ */
++
++/dts-v1/;
++
++#include "exynos7885.dtsi"
++#include <dt-bindings/gpio/gpio.h>
++#include <dt-bindings/input/input.h>
++#include <dt-bindings/interrupt-controller/irq.h>
++
++/ {
++	model = "Samsung Galaxy Tab A 8.0 with S Pen (2019)";
++	compatible = "samsung,wisdom", "samsung,exynos7885";
++	chassis-type = "tablet";
++
++	aliases {
++		mmc0 = &mmc_0;
++		mmc2 = &mmc_2;
++		serial2 = &serial_2;
++	};
++
++	chosen {
++		#address-cells = <2>;
++		#size-cells = <1>;
++		ranges;
++
++		bootargs = "clk_ignore_unused pd_ignore_unused ignore_loglevel cma=32M g_serial.use_acm=1 console=ttySAC2,115200 console=ttyGS0,115200 console=tty0";
++
++		framebuffer0: framebuffer@ec000000 {
++			compatible = "simple-framebuffer";
++			reg = <0x0 0xec000000 (1200 * 1920 * 4)>;
++			width = <1200>;
++			height = <1920>;
++			stride = <(1200 * 4)>;
++			format = "x8r8g8b8";
++		};
++	};
++
++	gpio-keys {
++		compatible = "gpio-keys";
++		pinctrl-names = "default";
++		pinctrl-0 = <&key_volup &key_voldown &key_power>;
++
++		key-volume-up {
++			label = "Volume Up";
++			linux,code = <KEY_VOLUMEUP>;
++			gpios = <&gpa1 5 GPIO_ACTIVE_LOW>;
++		};
++
++		key-volume-down {
++			label = "Volume Down";
++			linux,code = <KEY_VOLUMEDOWN>;
++			gpios = <&gpa1 6 GPIO_ACTIVE_LOW>;
++		};
++
++		key-power {
++			label = "Power";
++			linux,code = <KEY_POWER>;
++			gpios = <&gpa1 7 GPIO_ACTIVE_LOW>;
++			wakeup-source;
++		};
++	};
++
++	memory@80000000 {
++		device_type = "memory";
++		/* 0xbd500000-0xbfffffff belongs to the secure world. */
++		reg = <0x0 0x80000000 0x3d500000>,
++		      <0x0 0xc0000000 0x40000000>,
++		      <0x8 0x80000000 0x40000000>;
++	};
++
++	/* S-Boot powers the USB PHY rails; no driver controls them yet. */
++	reg_usb_dummy: regulator-usb-dummy {
++		compatible = "regulator-fixed";
++		regulator-name = "usb-phy-bootloader";
++		regulator-always-on;
++	};
++
++	reserved-memory {
++		#address-cells = <2>;
++		#size-cells = <1>;
++		ranges;
++
++		sec-debug-magic@80000000 {
++			reg = <0x0 0x80000000 0x1000>;
++			no-map;
++		};
++
++		/* Exynos Characteristic Table: fused DVFS tables */
++		ect@90000000 {
++			reg = <0x0 0x90000000 0x19000>;
++			no-map;
++		};
++
++		/* Stock exynos-snapshot and sec_debug logs, around ramoops */
++		sec-logs@91200000 {
++			reg = <0x0 0x91200000 0x300000>;
++			no-map;
++		};
++
++		/*
++		 * Same place and zone sizes as the stock kernel (16 KiB dmesg,
++		 * then 16 KiB pmsg), with the console in the pmsg zone, so that
++		 * stock Android or TWRP can show the log of a failed boot as
++		 * /sys/fs/pstore/pmsg-ramoops-0.
++		 */
++		ramoops@91500000 {
++			compatible = "ramoops";
++			reg = <0x0 0x91500000 0x8000>;
++			record-size = <0x4000>;
++			console-size = <0x4000>;
++			no-map;
++		};
++
++		sec-logs@91508000 {
++			reg = <0x0 0x91508000 0x1f8000>;
++			no-map;
++		};
++
++		tima@b8000000 {
++			reg = <0x0 0xb8000000 0x200000>;
++			no-map;
++		};
++
++		seclog@c0000000 {
++			reg = <0x0 0xc0000000 0x80000>;
++			no-map;
++		};
++
++		/* Vendor /memreserve/; the user is unknown. */
++		firmware@e0000000 {
++			reg = <0x0 0xe0000000 0xd00000>;
++			no-map;
++		};
++
++		wifibt@e9000000 {
++			reg = <0x0 0xe9000000 0x400000>;
++			no-map;
++		};
++
++		abox@e9400000 {
++			reg = <0x0 0xe9400000 0x400000>;
++			no-map;
++		};
++
++		framebuffer@ec000000 {
++			reg = <0x0 0xec000000 0x1400000>;
++			no-map;
++		};
++
++		modem@f5400000 {
++			reg = <0x0 0xf5400000 0x7800000>;
++			no-map;
++		};
++
++		modem-log@fcc00000 {
++			reg = <0x0 0xfcc00000 0x2000000>;
++			no-map;
++		};
++
++		gnss@ffc00000 {
++			reg = <0x0 0xffc00000 0x400000>;
++			no-map;
++		};
++	};
++};
++
++&i2c_1 {
++	status = "okay";
++
++	/*
++	 * Charger, OTG boost, flash LED and USB switch. Only the switch is
++	 * used: S-Boot leaves D+/D- open and the gadget needs them connected.
++	 */
++	pmic@3d {
++		compatible = "samsung,s2mu004";
++		reg = <0x3d>;
++
++		mux-controller {
++			compatible = "samsung,s2mu004-mux";
++			#mux-control-cells = <0>;
++			idle-state = <1>;
++		};
++	};
++};
++
++&mmc_0 {
++	status = "okay";
++	non-removable;
++	bus-width = <8>;
++	cap-mmc-highspeed;
++	mmc-hs200-1_8v;
++	mmc-hs400-1_8v;
++	mmc-hs400-enhanced-strobe;
++	card-detect-delay = <200>;
++	clock-frequency = <800000000>;
++	samsung,dw-mshc-ciu-div = <3>;
++	samsung,dw-mshc-sdr-timing = <0 4>;
++	samsung,dw-mshc-ddr-timing = <2 4>;
++	samsung,dw-mshc-hs400-timing = <0 2>;
++	pinctrl-names = "default";
++	pinctrl-0 = <&sd0_clk &sd0_cmd &sd0_rdqs &sd0_bus1 &sd0_bus4 &sd0_bus8>;
++};
++
++&oscclk {
++	clock-frequency = <26000000>;
++};
++
++&pinctrl_alive {
++	key_volup: key-volup-pins {
++		samsung,pins = "gpa1-5";
++		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
++		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
++		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
++	};
++
++	key_voldown: key-voldown-pins {
++		samsung,pins = "gpa1-6";
++		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
++		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
++		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
++	};
++
++	key_power: key-power-pins {
++		samsung,pins = "gpa1-7";
++		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
++		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
++		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
++	};
++};
++
++/*
++ * S-Boot reads the next boot mode from INFORM3, as written by sec_reboot() in
++ * the vendor kernel. A plain reboot goes to recovery, so that an experiment in
++ * the boot partition ends in a system that can replace it.
++ */
++&pmu_system_controller {
++	reboot-mode {
++		offset = <0x080c>;
++		/delete-property/ mode-charge;
++		/delete-property/ mode-fastboot;
++		mode-normal = <0x12345674>;
++		mode-unexpected = <0x12345674>;
++		mode-recovery = <0x12345674>;
++		mode-download = <0x12345671>;
++	};
++};
++
++/* Debug UART; S2MU004 can route it to the USB connector (jig cable). */
++&serial_2 {
++	status = "okay";
++};
++
++&usbdrd {
++	status = "okay";
++	vdd10-supply = <&reg_usb_dummy>;
++	vdd33-supply = <&reg_usb_dummy>;
++};
++
++&usbdrd_dwc3 {
++	/* Gadget only until there is a Type-C driver. */
++	dr_mode = "peripheral";
++	snps,quirk-frame-length-adjustment = <0x20>;
++	/* The vendor driver never lets the controller suspend the PHYs. */
++	snps,dis_u2_susphy_quirk;
++	snps,dis_u3_susphy_quirk;
++	snps,dis_enblslpm_quirk;
++};
++
++&usbdrd_phy {
++	status = "okay";
++};
+-- 
+2.51.0
+

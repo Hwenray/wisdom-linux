@@ -1,0 +1,12 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin HOME=/ TERM=${TERM:-vt100} PS1='wisdom:\w# '
+cat /etc/banner
+wisdom-diag
+echo
+echo "wisdom-diag: report   dmesg: kernel log   eMMC is read-only"
+echo "Type \"shell\" and Enter; without it the tablet returns to recovery after 5 minutes."
+# A word, not just a key: a floating UART input must not count as a person.
+while read -r x; do [ "$x" = shell ] && break; done
+: > /run/alive
+exec sh -i

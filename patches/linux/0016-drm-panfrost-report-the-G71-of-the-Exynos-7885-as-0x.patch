@@ -1,0 +1,35 @@
+From 95a31caa444f7d353163d2df93ed47da410408a9 Mon Sep 17 00:00:00 2001
+From: Project Wisdom <wisdom@localhost>
+Date: Sun, 13 Dec 2026 11:33:20 -0300
+Subject: [PATCH 16/17] drm/panfrost: report the G71 of the Exynos 7885 as
+ 0x6000
+
+Mesa compares the whole product ID and does not know 0x60a0.
+---
+ drivers/gpu/drm/panfrost/panfrost_drv.c | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/panfrost/panfrost_drv.c b/drivers/gpu/drm/panfrost/panfrost_drv.c
+index a31c5395d..101ac9604 100644
+--- a/drivers/gpu/drm/panfrost/panfrost_drv.c
++++ b/drivers/gpu/drm/panfrost/panfrost_drv.c
+@@ -69,7 +69,15 @@ static int panfrost_ioctl_get_param(struct drm_device *ddev, void *data, struct
+ 		break
+ 
+ 	switch (param->param) {
+-		PANFROST_FEATURE(GPU_PROD_ID, id);
++	case DRM_PANFROST_PARAM_GPU_PROD_ID:
++		/*
++		 * Mesa knows the G71 as 0x6000 only, while the one in the
++		 * Exynos 7885 reports 0x60a0. The middle digits are no model.
++		 */
++		param->value = pfdev->features.id;
++		if ((param->value & 0xf00f) == 0x6000)
++			param->value = 0x6000;
++		break;
+ 		PANFROST_FEATURE(GPU_REVISION, revision);
+ 		PANFROST_FEATURE(SHADER_PRESENT, shader_present);
+ 		PANFROST_FEATURE(TILER_PRESENT, tiler_present);
+-- 
+2.51.0
+

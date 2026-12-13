@@ -1,0 +1,27 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Short hardware report. Prints no serial number or other unit identifier.
+r() { cat "$1" 2>/dev/null | tr '\0' ' '; }
+echo "kernel   $(uname -r) $(uname -m)"
+echo "model    $(r /proc/device-tree/model)"
+echo "cpus     online $(r /sys/devices/system/cpu/online) of $(r /sys/devices/system/cpu/present)"
+awk '/^MemTotal|^MemAvailable/ { printf "memory   %s %d MiB\n", $1, $2 / 1024 }' /proc/meminfo
+for f in /sys/class/graphics/fb*; do
+	[ -e "$f/name" ] && echo "display  ${f##*/} $(r "$f/name") $(r "$f/virtual_size")"
+done
+for z in /sys/class/thermal/thermal_zone*; do
+	[ -e "$z/temp" ] && echo "thermal  $(r "$z/type") $(r "$z/temp") mC"
+done
+for b in /sys/class/block/mmcblk*; do
+	[ -e "$b/device/type" ] && echo "storage  ${b##*/} $(r "$b/device/type") $(($(r "$b/size") / 2048)) MiB ro=$(r "$b/ro")"
+done
+for u in /sys/class/udc/*; do
+	[ -e "$u/state" ] && echo "usb      ${u##*/} $(r "$u/state") $(r "$u/current_speed")"
+done
+for i in /sys/class/input/input*; do
+	[ -e "$i/name" ] && echo "input    $(r "$i/name")"
+done
+d=$(ls /sys/bus/platform/devices /sys/bus/i2c/devices 2>/dev/null | grep -c .)
+echo "devices  $d platform+i2c, deferred: $(wc -l < /sys/kernel/debug/devices_deferred 2>/dev/null || echo '?')"
+[ -n "$(ls /run/pstore 2>/dev/null)" ] && echo "pstore   previous log saved in /run/pstore"
+echo "uptime   $(cut -d' ' -f1 /proc/uptime) s"

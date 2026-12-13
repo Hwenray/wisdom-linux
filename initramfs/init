@@ -1,0 +1,52 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Project Wisdom first-boot init. Runs from RAM and never mounts or writes the
+# internal eMMC: every mmcblk0 node is set read-only before any shell starts.
+
+/bin/busybox mkdir -p /proc /sys /dev /run /tmp /mnt /sbin /usr/bin /usr/sbin
+/bin/busybox mount -t proc proc /proc
+/bin/busybox mount -t sysfs sysfs /sys
+/bin/busybox mount -t devtmpfs devtmpfs /dev 2>/dev/null
+/bin/busybox --install -s
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin HOME=/ TERM=linux
+mkdir -p /dev/pts /sys/fs/pstore
+mount -t devpts devpts /dev/pts 2>/dev/null
+mount -t tmpfs -o mode=0755 tmpfs /run
+mount -t tmpfs tmpfs /tmp
+mount -t pstore pstore /sys/fs/pstore 2>/dev/null
+mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
+hostname wisdom
+
+log() { echo "wisdom-init: $*" > /dev/kmsg; }
+log "userspace reached on $(uname -r)"
+
+# Keep the previous boot's log before anything can overwrite it.
+mkdir -p /run/pstore && cp /sys/fs/pstore/* /run/pstore/ 2>/dev/null
+
+# Storage and USB probe asynchronously; give them a moment, do not depend on it.
+n=0
+while [ $n -lt 8 ] && { [ -z "$(ls -d /dev/mmcblk* 2>/dev/null)" ] || [ ! -e /dev/ttyGS0 ]; }; do
+	sleep 1; n=$((n + 1))
+done
+wisdom-ro
+wisdom-diag > /run/diag.txt 2>&1
+while read -r line; do log "$line"; done < /run/diag.txt
+
+# A full system, on a card or inside, comes first; else the shells below start.
+if wisdom-rootfs; then
+	umount /tmp /sys/fs/pstore 2>/dev/null
+	for m in dev proc sys run; do mount --move /$m /newroot/$m; done
+	exec switch_root -c /dev/console /newroot /sbin/init
+fi
+
+# Only list terminals that exist; init would respawn the others forever.
+{
+	echo "::ctrlaltdel:/sbin/reboot"
+	for t in ttyGS0 ttySAC2 ttyAMA0 hvc0; do
+		[ -c "/dev/$t" ] && echo "$t::respawn:/bin/wisdom-shell"
+	done
+	[ -c /dev/tty1 ] && echo "tty1::respawn:/bin/wisdom-status"
+} > /etc/inittab
+log "starting shells: $(grep -c respawn /etc/inittab) terminal(s)"
+wisdom-guard &
+exec /sbin/init

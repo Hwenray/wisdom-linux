@@ -1,0 +1,115 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Wisdom <wisdom@localhost>
+Date: Sun, 13 Dec 2026 07:51:58 -0300
+Subject: [PATCH] Input: zinitix - support touch point mode 0
+
+The ZT7548 of the Samsung SM-P205 is driven in mode 0 by the vendor, where a
+contact takes 6 bytes and the byte after the status is a finger count. Its
+driver also leaves resolution and interrupt mask to the firmware.
+
+---
+ drivers/input/touchscreen/zinitix.c | 41 ++++++++++++++++++++++++-----
+ 1 file changed, 34 insertions(+), 7 deletions(-)
+
+diff --git a/drivers/input/touchscreen/zinitix.c b/drivers/input/touchscreen/zinitix.c
+index 716d6fa60..e7b683a55 100644
+--- a/drivers/input/touchscreen/zinitix.c
++++ b/drivers/input/touchscreen/zinitix.c
+@@ -132,6 +132,9 @@
+ #define MAX_SUPPORTED_FINGER_NUM		5
+ #define MAX_SUPPORTED_BUTTON_NUM		8
+ 
++/* Mode 0 coordinates lack the minor_width and angle bytes */
++#define TOUCH_POINT_MODE_0_COORD_SIZE		6
++
+ #define CHIP_ON_DELAY				15 // ms
+ #define FIRMWARE_ON_DELAY			40 // ms
+ 
+@@ -276,6 +279,18 @@ static int zinitix_init_touch(struct bt541_ts_data *bt541)
+ 		}
+ 	}
+ 
++	/*
++	 * In mode 0 the resolution, the finger count and the interrupt mask are
++	 * left as programmed by the firmware, like the vendor driver does.
++	 */
++	if (bt541->zinitix_mode == 0) {
++		error = zinitix_write_u16(client, ZINITIX_TOUCH_MODE, 0);
++		if (error)
++			return error;
++
++		goto clear_queue;
++	}
++
+ 	error = zinitix_write_u16(client, ZINITIX_INT_ENABLE_FLAG, 0x0);
+ 	if (error) {
+ 		dev_err(&client->dev,
+@@ -322,6 +337,7 @@ static int zinitix_init_touch(struct bt541_ts_data *bt541)
+ 	if (error)
+ 		return error;
+ 
++clear_queue:
+ 	/* clear queue */
+ 	for (i = 0; i < 10; i++) {
+ 		zinitix_write_cmd(client, ZINITIX_CLEAR_INT_STATUS_CMD);
+@@ -445,6 +461,8 @@ static irqreturn_t zinitix_ts_irq_handler(int irq, void *bt541_handler)
+ 	struct bt541_ts_data *bt541 = bt541_handler;
+ 	struct i2c_client *client = bt541->client;
+ 	struct touch_event touch_event;
++	size_t coord_size = sizeof(struct point_coord);
++	size_t event_size = sizeof(struct touch_event);
+ 	unsigned long finger_mask;
+ 	__le16 icon_events;
+ 	int error;
+@@ -452,8 +470,14 @@ static irqreturn_t zinitix_ts_irq_handler(int irq, void *bt541_handler)
+ 
+ 	memset(&touch_event, 0, sizeof(struct touch_event));
+ 
++	if (bt541->zinitix_mode == 0) {
++		coord_size = TOUCH_POINT_MODE_0_COORD_SIZE;
++		event_size = offsetof(struct touch_event, point_coord) +
++			     MAX_SUPPORTED_FINGER_NUM * coord_size;
++	}
++
+ 	error = zinitix_read_data(bt541->client, ZINITIX_POINT_STATUS_REG,
+-				  &touch_event, sizeof(struct touch_event));
++				  &touch_event, event_size);
+ 	if (error) {
+ 		dev_err(&client->dev, "Failed to read in touchpoint struct\n");
+ 		goto out;
+@@ -470,9 +494,12 @@ static irqreturn_t zinitix_ts_irq_handler(int irq, void *bt541_handler)
+ 		zinitix_report_keys(bt541, le16_to_cpu(icon_events));
+ 	}
+ 
+-	finger_mask = touch_event.finger_mask;
++	/* In mode 0 this byte is a count; go by the state of each contact. */
++	finger_mask = bt541->zinitix_mode ? touch_event.finger_mask :
++					    GENMASK(MAX_SUPPORTED_FINGER_NUM - 1, 0);
+ 	for_each_set_bit(i, &finger_mask, MAX_SUPPORTED_FINGER_NUM) {
+-		const struct point_coord *p = &touch_event.point_coord[i];
++		const struct point_coord *p = (void *)touch_event.point_coord +
++					      i * coord_size;
+ 
+ 		/* Only process contacts that are actually reported */
+ 		if (p->sub_status & SUB_BIT_EXIST)
+@@ -684,13 +711,13 @@ static int zinitix_ts_probe(struct i2c_client *client)
+ 		bt541->zinitix_mode = DEFAULT_TOUCH_POINT_MODE;
+ 	}
+ 
+-	if (bt541->zinitix_mode != 2) {
++	if (bt541->zinitix_mode != 2 && bt541->zinitix_mode != 0) {
+ 		/*
+-		 * If there are devices that don't support mode 2, support
+-		 * for other modes (0, 1) will be needed.
++		 * If there are devices that need mode 1, support for it will
++		 * be needed.
+ 		 */
+ 		dev_err(&client->dev,
+-			"Malformed zinitix,mode property, must be 2 (supplied: %d)\n",
++			"Malformed zinitix,mode property, must be 0 or 2 (supplied: %d)\n",
+ 			bt541->zinitix_mode);
+ 		return -EINVAL;
+ 	}
+-- 
+2.51.0
+

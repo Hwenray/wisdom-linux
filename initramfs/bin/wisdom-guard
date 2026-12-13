@@ -1,0 +1,22 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Log temperatures, and return to recovery when the boot is of no use: nobody
+# opened a shell in time, or the SoC is hot. A software reset keeps the RAM that
+# holds the log; switching the tablet off does not.
+limit=300; hot=85000
+for a in $(cat /proc/cmdline); do case $a in wisdom.deadman=*) limit=${a#*=} ;; esac; done
+# Priority 2 passes every console log level, so it reaches ramoops.
+log() { echo "<2>wisdom-guard: $*" > /dev/kmsg; }
+leave() { log "$*; rebooting to recovery"; sync; sleep 1; reboot -f; }
+log "rebooting in $limit s unless a shell is opened"
+while :; do
+	now=$(cut -d. -f1 /proc/uptime); temps=
+	for z in /sys/class/thermal/thermal_zone*/temp; do
+		t=$(cat "$z" 2>/dev/null) || continue
+		temps="$temps $t"
+		[ "$t" -gt $hot ] && leave "too hot:$temps"
+	done
+	log "up $now s, temp$temps, usb $(cat /sys/class/udc/*/state 2>/dev/null)"
+	[ -e /run/alive ] || [ "$now" -lt "$limit" ] || leave "no shell opened"
+	sleep 20
+done

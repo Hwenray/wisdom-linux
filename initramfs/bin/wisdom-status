@@ -1,0 +1,16 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Panel output. The tablet has no keyboard, so show a live report: a changing
+# uptime proves that the kernel, timers and userspace are still running.
+# Kernel messages below "error" would scroll the report away.
+echo N > /sys/module/printk/parameters/ignore_loglevel
+dmesg -n 4
+while :; do
+	printf '\033[2J\033[H'
+	cat /etc/banner
+	wisdom-diag
+	echo
+	echo "Shell: USB serial port (CDC ACM), any terminal at 115200."
+	[ -e /run/alive ] || echo "Returns to recovery 5 minutes after boot unless a shell is opened."
+	sleep 5
+done

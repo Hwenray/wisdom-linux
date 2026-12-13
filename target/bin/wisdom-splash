@@ -1,0 +1,122 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: GPL-2.0-only
+"""Replace the pictures that S-Boot shows: the Samsung logo and the two
+"unlocked bootloader" warnings.
+
+They are JPEG files in a tar archive at the start of the "param" partition. The
+same partition holds settings and identifiers of this very tablet further on,
+so never copy a whole "param" from one tablet to another. This program changes
+the bytes of those three files only, in place: names, sizes and everything else
+stay. The bootloader itself is not touched.
+
+usage: wisdom-splash show    PARAM
+       wisdom-splash install PARAM BACKUP PICTURE.jpg...
+       wisdom-splash restore PARAM BACKUP
+PARAM is /dev/disk/by-partlabel/param, or a copy of it. A PICTURE is a
+baseline JPEG and replaces the ones of exactly its own width and height: two
+fill the screen, the third is a smaller text that is drawn over the logo.
+"""
+import hashlib
+import os
+import struct
+import sys
+
+PICTURES = ("logo.jpg", "svb_orange.jpg", "booting_warning.jpg")
+
+
+def members(data):
+    """Yield (name, offset, size) of the archive's files."""
+    pos = 0
+    while data[pos + 257:pos + 262] == b"ustar":
+        head = data[pos:pos + 512]
+        total = sum(head[:148]) + 8 * 32 + sum(head[156:])
+        if int(head[148:156].strip(b"\0 "), 8) != total:
+            sys.exit("bad archive header at %#x" % pos)
+        size = int(head[124:136].strip(b"\0 ") or b"0", 8)
+        yield head[:100].split(b"\0")[0].decode(), pos + 512, size
+        pos += 512 + (size + 511) // 512 * 512
+
+
+def picture_size(jpeg):
+    """Return (width, height) of a baseline JPEG."""
+    pos = 2
+    while jpeg[:2] == b"\xff\xd8" and pos + 9 < len(jpeg):
+        marker, length = struct.unpack(">xBH", jpeg[pos:pos + 4])
+        if marker == 0xC0:
+            height, width = struct.unpack(">HH", jpeg[pos + 5:pos + 9])
+            return width, height
+        if marker in (0xC1, 0xC2, 0xDA):
+            break
+        pos += 2 + length
+    sys.exit("not a baseline JPEG")
+
+
+def write(path, changes):
+    """Write the changes, then read them back."""
+    with open(path, "r+b") as f:
+        for offset, new in changes:
+            f.seek(offset)
+            f.write(new)
+        f.flush()
+        os.fsync(f.fileno())
+    fd = os.open(path, os.O_RDONLY)
+    os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+    ok = all(os.pread(fd, len(new), offset) == new for offset, new in changes)
+    os.close(fd)
+    print("written and verified" if ok else "VERIFY FAILED")
+    return 0 if ok else 1
+
+
+def main(args):
+    if not args or not {"show": len(args) == 2, "restore": len(args) == 3,
+                        "install": len(args) > 3}.get(args[0]):
+        sys.exit(__doc__)
+    with open(args[1], "rb") as f:
+        data = f.read()
+    files = {n: (o, s) for n, o, s in members(data)}
+    missing = [n for n in PICTURES if n not in files]
+    if missing:
+        sys.exit("not a param partition of this tablet: no " + ", ".join(missing))
+
+    if args[0] == "show":
+        for name in PICTURES:
+            offset, size = files[name]
+            blob = data[offset:offset + size]
+            print("%-20s %#8x %7d %s %s" % (name, offset, size, "%dx%d" % picture_size(blob),
+                                            hashlib.sha256(blob).hexdigest()[:16]))
+        return 0
+
+    if args[0] == "restore":
+        with open(args[2], "rb") as f:
+            backup = f.read()
+        old = {n: backup[o:o + s] for n, o, s in members(backup)}
+        if any(len(old.get(n, b"")) != files[n][1] for n in PICTURES):
+            sys.exit("the backup does not belong to this partition")
+        return write(args[1], [(files[n][0], old[n]) for n in PICTURES])
+
+    pictures = {}
+    for path in args[3:]:
+        with open(path, "rb") as f:
+            picture = f.read()
+        pictures[picture_size(picture)] = picture
+    changes = []
+    for name in PICTURES:
+        offset, size = files[name]
+        wanted = picture_size(data[offset:offset + size])
+        if wanted not in pictures:
+            sys.exit("%s needs a picture of %dx%d" % ((name,) + wanted))
+        if len(pictures[wanted]) > size:
+            sys.exit("%s has room for %d bytes" % (name, size))
+        changes.append((offset, pictures[wanted].ljust(size, b"\0")))
+    if os.path.exists(args[2]):
+        sys.exit(args[2] + " exists already; restore it, or name another file")
+    end = max(o + s for o, s in files.values())
+    with open(args[2], "xb") as f:
+        f.write(data[:(end + 511) // 512 * 512] + bytes(1024))
+        f.flush()
+        os.fsync(f.fileno())
+    return write(args[1], changes)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

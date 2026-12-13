@@ -1,0 +1,6 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Show or hide the on-screen keyboard, starting it when needed.
+pgrep -u "$(id -u)" -x onboard >/dev/null || { setsid onboard >/dev/null 2>&1 & exit; }
+dbus-send --type=method_call --dest=org.onboard.Onboard /org/onboard/Onboard/Keyboard \
+	org.onboard.Onboard.Keyboard.ToggleVisible

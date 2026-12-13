@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Hand the wireless subsystem to the zrn-wlbt module. Registers, interrupts
+ * and memory are those of the wifibt node it replaces, which are the vendor's
+ * (scsc_wifibt@120c0000).
+ */
+/dts-v1/;
+/plugin/;
+
+#include <dt-bindings/interrupt-controller/arm-gic.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+
+&{/wifibt@120c0000} {
+	status = "disabled";
+};
+
+&{/} {
+	#address-cells = <2>;
+	#size-cells = <1>;
+
+	wlbt@120c0000 {
+		compatible = "zerone,m20-wlbt";
+		reg = <0x0 0x120c0000 0x180>, <0x0 0x120e0000 0x180>;
+		interrupt-parent = <&gic>;
+		interrupts = <GIC_SPI 57 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 286 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-names = "mbox", "wdog";
+		samsung,syscon-phandle = <&pmu_system_controller>;
+		memory-region = <&wifibt_mem>;
+	};
+};

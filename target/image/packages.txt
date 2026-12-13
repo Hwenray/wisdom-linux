@@ -1,0 +1,20 @@
+# base
+systemd systemd-sysv systemd-timesyncd systemd-zram-generator udev dbus dbus-user-session libpam-systemd polkitd
+sudo locales tzdata kmod e2fsprogs dosfstools exfatprogs parted fdisk ca-certificates curl wget nano less htop
+bash-completion iproute2 iputils-ping usbutils pciutils file xz-utils zstd unzip man-db openssh-client
+dconf-cli keyboard-configuration console-setup python3 python3-gi gir1.2-gtk-3.0
+# network, Bluetooth, sound
+network-manager network-manager-gnome wpasupplicant wireless-regdb iw rfkill bluez blueman
+pipewire pipewire-pulse pipewire-alsa wireplumber libspa-0.2-bluetooth pavucontrol alsa-utils
+# screen
+xserver-xorg-core xserver-xorg-input-libinput x11-xserver-utils x11-utils xinput xinit xauth
+libgl1-mesa-dri libegl-mesa0 libgles2 mesa-utils mesa-utils-extra lightdm lightdm-gtk-greeter
+# desktop
+xfce4-session xfce4-panel xfce4-settings xfwm4 xfdesktop4 thunar thunar-volman thunar-archive-plugin
+xfce4-terminal xfce4-notifyd xfce4-power-manager xfce4-power-manager-plugins xfce4-pulseaudio-plugin
+xfce4-whiskermenu-plugin xfce4-screenshooter xfce4-taskmanager xfce4-appfinder
+mate-polkit at-spi2-core xdg-desktop-portal-gtk synaptic mousepad ristretto xarchiver atril galculator onboard gvfs gvfs-backends udisks2 xdg-user-dirs xdg-utils
+firefox-esr firefox-esr-l10n-pt-br firefox-esr-l10n-es-es mpv greybird-gtk-theme papirus-icon-theme adwaita-icon-theme
+fonts-noto-core fonts-noto-color-emoji fonts-dejavu-core
+# tablet hardware
+v4l-utils iio-sensor-proxy evtest

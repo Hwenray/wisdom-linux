@@ -1,0 +1,22 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Bring up the sound card: codec, amplifier and audio DSP, then its mixer.
+L=/opt/wisdom/bin/wisdom-load
+[ -d /proc/device-tree/sound ] || $L sound.dtbo || exit 1
+printf %s /opt/wisdom/firmware >/sys/module/firmware_class/parameters/path
+# The PCM module pulls the DSP module in without its options: drop that.
+if grep -q N /sys/module/exynos7885_abox_rproc/parameters/enable 2>/dev/null; then
+	rmmod exynos7885-abox-pcm 2>/dev/null; rmmod exynos7885-abox-rproc || exit 1
+fi
+$L exynos7885-abox-rproc enable=1 allow_firmware_start=1 populate_children=1 || exit 1
+r=
+for r in /sys/class/remoteproc/*; do
+	grep -q abox "$r/name" 2>/dev/null && break; r=
+done
+[ -n "$r" ] || { echo "no audio DSP" >&2; exit 1; }
+grep -q running "$r/state" || echo start >"$r/state" || exit 1
+for m in exynos7885-abox-pcm snd-soc-cod3035x wisdom-amp wisdom-sound; do $L $m || exit 1; done
+i=0; while [ $i -lt 20 ] && ! [ -e /proc/asound/Pen ]; do sleep .2; i=$((i + 1)); done
+set_() { amixer -q -c Pen cset "name=$1" "$2"; }
+set_ 'ADCL Mixer MIC1 Switch' on && set_ 'ADCR Mixer MIC2 Switch' on
+cat /proc/asound/cards

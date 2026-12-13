@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Wisdom <wisdom@localhost>
+Date: Sun, 13 Dec 2026 05:56:21 -0300
+Subject: [PATCH] arm64: dts: exynos7885-wisdom: turn the console to landscape
+
+Rotate the framebuffer console 90 degrees clockwise, so that it reads
+upright with the tablet on its side and the buttons on the top edge.
+
+---
+ arch/arm64/boot/dts/exynos/exynos7885-wisdom.dts | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/arch/arm64/boot/dts/exynos/exynos7885-wisdom.dts b/arch/arm64/boot/dts/exynos/exynos7885-wisdom.dts
+index 1d7c902d1..6870f3234 100644
+--- a/arch/arm64/boot/dts/exynos/exynos7885-wisdom.dts
++++ b/arch/arm64/boot/dts/exynos/exynos7885-wisdom.dts
+@@ -35,7 +35,7 @@ chosen {
+ 		#size-cells = <1>;
+ 		ranges;
+ 
+-		bootargs = "clk_ignore_unused pd_ignore_unused ignore_loglevel cma=32M g_serial.use_acm=1 console=ttySAC2,115200 console=ttyGS0,115200 console=tty0";
++		bootargs = "clk_ignore_unused pd_ignore_unused ignore_loglevel cma=32M g_serial.use_acm=1 console=ttySAC2,115200 console=ttyGS0,115200 console=tty0 fbcon=rotate:1";
+ 
+ 		framebuffer0: framebuffer@ec000000 {
+ 			compatible = "simple-framebuffer";
+-- 
+2.51.0
+

@@ -1,0 +1,149 @@
+# Project Wisdom
+
+![Debian 13 with XFCE running on the SM-P205](docs/images/wisdom-xfce.jpg)
+
+*Debian 13 + XFCE on the tablet, booted from the internal storage.*
+
+Mainline Linux on the Samsung Galaxy Tab A 8.0 S Pen (2019), model **SM-P205**,
+codename `wisdom`. The SoC is an Exynos 7904 (Exynos 7885 silicon), with 3 GB of
+RAM, a 1200 × 1920 panel, a Mali-G71 MP2, 32 GB of eMMC, a microSD slot and a
+Samsung SCSC chip for Wi-Fi and Bluetooth.
+
+The port keeps the Samsung bootloader and replaces Android with a normal arm64
+Linux userspace. On my tablet Android is gone and Debian lives in the internal
+storage; the same image also boots from a microSD card.
+
+I wrote this for my own tablet and published it in case it helps someone with
+the same model.
+
+> **This is an experimental port, not a distribution.** Expect breakage, and do
+> not install it on a tablet you cannot recover.
+
+> **Writing an image can erase Android and leave the tablet unusable.** You need
+> an unlocked bootloader, a way back (TWRP, Odin or Heimdall) and your own
+> backups. I am not responsible for a bricked device.
+
+> My unit has a cracked touch panel and a partly dead pen digitizer, so finger
+> input is not validated here. The pen works on part of the screen.
+
+## What works
+
+| | |
+|---|---|
+| CPU, GIC, timer, PSCI, pinctrl | works |
+| Display, brightness, GPU (Panfrost) | works |
+| CPU and GPU DVFS | works on the chip described below |
+| eMMC and microSD | work |
+| USB serial gadget | works |
+| Buttons | work |
+| S Pen | position, pressure and hover work; only part of my panel responds |
+| Wi-Fi 2.4 GHz and Bluetooth 5.0 | work |
+| Speaker, microphone, vibration | work; the speaker runs at reduced power |
+| Cameras | raw frames only, no ISP |
+| Accelerometer, light sensor | work; light readings are not confirmed |
+| Battery gauge | read-only driver |
+| Thermal | works; 76 °C throttle, 115 °C shutdown |
+| Touch | driver present, not validated on a good panel |
+
+The evidence for each line is in [docs/DRIVER-STATUS.md](docs/DRIVER-STATUS.md).
+
+## What is missing
+
+- **Hardware video decoding.** The MFC has no usable driver, so video runs in
+  software and Firefox is limited to H.264.
+- **Suspend.** Nothing suspends the tablet yet. Taking CPU7 offline does not
+  bring it back, which also rules out kexec for now.
+- **Charger driver.** Only the fuel gauge is read. Charging stays as the
+  bootloader configured it; do not leave the tablet charging unattended.
+- **Firefox corners.** WebRender on the Mali-G71 leaves a checkered pattern in
+  the screen corners. Turning WebRender off avoids it.
+- Camera ISP, proximity sensor, modem and GNSS.
+- Touch validation on a tablet with an intact panel.
+
+## Install
+
+The step-by-step guide is in [docs/TUTORIAL.md](docs/TUTORIAL.md) (in
+Portuguese). It covers the backup, the build, flashing BOOT, the first boot over
+USB, the Debian install, the firmware and recovery.
+
+The short version, once the toolchain is ready:
+
+```sh
+bash scripts/setup-env.sh
+bash scripts/build-kernel.sh wisdom
+bash scripts/build-bootimg.sh wisdom
+```
+
+The image lands in `build/out/boot-wisdom-UNVALIDATED.img`. Back up BOOT, flash
+that file to the BOOT partition, connect the tablet to the PC and open the USB
+serial port at 115200. Type `shell` to get a prompt.
+
+## Firmware
+
+The Wi-Fi, Bluetooth and audio firmware belongs to Samsung and is not in this
+repository. You extract it from your own tablet; the driver looks for it in
+`/opt/wisdom/firmware`. The list of files and the extraction commands are in
+[docs/FIRMWARE.md](docs/FIRMWARE.md).
+
+## Clocks and voltages
+
+The CPU and GPU operating points were measured on **one chip: ASV group 7, ECT
+table version 20**. Voltages are per chip and do not transfer.
+
+`wisdom-dvfs` reads the ASV fuses and refuses any other group or table. A
+refused chip keeps the fixed clocks from the bootloader: slower, but safe.
+Do not remove that check to force DVFS on another chip.
+
+Measured here with the check active: A73 1352–1768 MHz, A53 1014–1586 MHz, GPU
+343–845 MHz, 1070 CPU rounds and 3217 GPU frames without errors, maximum 74 °C,
++31 % on A73 and +56 % on A53 in the tests I used.
+
+## Building and testing
+
+Requirements and the full procedure are in [docs/BUILD.md](docs/BUILD.md).
+Offline checks:
+
+```sh
+bash scripts/validate-build.sh
+```
+
+They build nothing and touch no device: they check the artifacts, the memory
+layout and boot the kernel in QEMU. QEMU does not emulate the Exynos 7904, so it
+does not replace a test on the tablet.
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `configs/` | kernel config for the SM-P205, reference config for the T510, uniLoader config |
+| `patches/linux/` | kernel and device-tree patches |
+| `patches/wlbt/` | SCSC Wi-Fi/Bluetooth adaptation |
+| `overlays/` | runtime device-tree overlays |
+| `modules/` | battery, DVFS guard, light, overlay loader, pen and sound drivers |
+| `initramfs/` | BusyBox initramfs |
+| `target/` | files installed into Debian: helpers, systemd units, desktop defaults |
+| `scripts/` | build, collection and analysis tools |
+| `tests/` | QEMU tests and artifact checks |
+| `docs/` | documentation |
+
+## Thanks
+
+- MachuraHarry for the `gta3xl-6.18` Exynos 7885 tree, which carries the work of
+  Mollomm1 and VDavid003 and is the base used here.
+- The [uniLoader](https://github.com/ivoszbg/uniLoader) project, used without
+  modification.
+- The postmarketOS Exynos 7885 wiki and the Exynos mainline community.
+- [ztOS](https://github.com/madesh-ops/ztOS) for the Galaxy M20, source of the
+  SCSC modules adapted in `patches/wlbt/`.
+- Samsung Open Source Release Center, for the GPL kernel sources of this tablet.
+- Debian, Mesa/Panfrost, BusyBox and the Linux kernel community.
+- Larry Ewing for Tux; the boot logo keeps his credit in
+  `target/splash/COPYING-logo`.
+
+Third-party code and licences are listed in
+[docs/THIRD-PARTY.md](docs/THIRD-PARTY.md).
+
+## License
+
+GPL-2.0. Kernel patches are GPL-2.0; the out-of-tree modules and scripts are
+GPL-2.0-only unless their SPDX header says otherwise. See [LICENSE](LICENSE).

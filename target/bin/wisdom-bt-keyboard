@@ -1,0 +1,27 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Pair the first Bluetooth keyboard that is in pairing mode. It runs during the
+# first setup, where a tablet with a broken panel has no other input. Keyboards
+# that insist on a typed code have to be paired in the desktop's settings.
+# usage: wisdom-bt-keyboard [minutes]
+end=$((SECONDS + ${1:-10} * 60))
+modprobe -qa uhid hidp
+coproc BT { exec bluetoothctl --agent NoInputNoOutput >/dev/null 2>&1; }
+say() { echo "$*" >&"${BT[1]}"; }
+sleep 1; say power on; sleep 1; say pairable on; say scan on
+while [ $SECONDS -lt $end ]; do
+	for a in $(bluetoothctl devices | awk '{print $2}'); do
+		i=$(bluetoothctl info "$a")
+		# As the icon, the class or the appearance, or by the HID service.
+		echo "$i" | grep -qE 'Icon: input-(keyboard|tablet)|Appearance: 0x03c1|00001812-0000|00001124-0000' || continue
+		echo "$i" | grep -q 'Icon: input-mouse' && continue
+		if echo "$i" | grep -q 'Paired: yes' && echo "$i" | grep -q 'Connected: yes'; then
+			say trust "$a"; sleep 2; say scan off; sleep 1
+			echo "keyboard connected"; exit 0
+		fi
+		echo "trying $(echo "$i" | sed -n 's/^\s*Name: //p')"
+		say trust "$a"; say pair "$a"; sleep 8; say connect "$a"; sleep 4
+	done
+	sleep 2
+done
+echo "no keyboard found"; exit 1

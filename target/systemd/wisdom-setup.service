@@ -1,0 +1,14 @@
+[Unit]
+Description=Create the first user of this tablet
+After=wisdom-display.service systemd-user-sessions.service dbus.service
+Before=display-manager.service
+ConditionPathExists=!/var/lib/wisdom/setup-done
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=infinity
+ExecStart=/usr/bin/xinit /usr/bin/dbus-run-session /opt/wisdom/bin/wisdom-setup -- /usr/bin/X :0 vt7 -nolisten tcp -s 0
+
+[Install]
+WantedBy=graphical.target

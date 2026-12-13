@@ -1,0 +1,94 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Wisdom <wisdom@localhost>
+Date: Sun, 13 Dec 2026 07:00:34 -0300
+Subject: [PATCH] arm64: dts: exynos7885-wisdom: prepare for live driver
+ bring-up
+
+Keep the symbols that overlays need, describe the WLBT block, which has the
+addresses and interrupts of the vendor device tree, and reserve the memory
+that the mainline ABOX driver expects. No built-in driver uses these nodes.
+
+---
+ arch/arm64/boot/dts/exynos/Makefile           |  4 +++
+ .../boot/dts/exynos/exynos7885-wisdom-sd.dts  |  2 +-
+ .../boot/dts/exynos/exynos7885-wisdom.dts     | 28 +++++++++++++++++--
+ 3 files changed, 30 insertions(+), 4 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/exynos/Makefile b/arch/arm64/boot/dts/exynos/Makefile
+index 48ee86d42..2a7abed2e 100644
+--- a/arch/arm64/boot/dts/exynos/Makefile
++++ b/arch/arm64/boot/dts/exynos/Makefile
+@@ -25,3 +25,7 @@ dtb-$(CONFIG_ARCH_EXYNOS) += \
+ 	exynos990-x1slte.dtb		\
+ 	exynosautov9-sadk.dtb		\
+ 	exynosautov920-sadk.dtb
++
++# Symbols for overlays that bring up one device at a time
++DTC_FLAGS_exynos7885-wisdom := -@
++DTC_FLAGS_exynos7885-wisdom-sd := -@
+diff --git a/arch/arm64/boot/dts/exynos/exynos7885-wisdom-sd.dts b/arch/arm64/boot/dts/exynos/exynos7885-wisdom-sd.dts
+index 6e01d4593..7b7fab43c 100644
+--- a/arch/arm64/boot/dts/exynos/exynos7885-wisdom-sd.dts
++++ b/arch/arm64/boot/dts/exynos/exynos7885-wisdom-sd.dts
+@@ -2,7 +2,7 @@
+ /*
+  * SM-P205 (wisdom), second bring-up stage: microSD slot.
+  *
+- * EXPERIMENTAL: never booted. Separate from the first-boot profile because it
++ * EXPERIMENTAL. Separate from the first-boot profile because it
+  * sends regulator requests to the power-management firmware (ACPM).
+  */
+ 
+diff --git a/arch/arm64/boot/dts/exynos/exynos7885-wisdom.dts b/arch/arm64/boot/dts/exynos/exynos7885-wisdom.dts
+index 6870f3234..aaf157875 100644
+--- a/arch/arm64/boot/dts/exynos/exynos7885-wisdom.dts
++++ b/arch/arm64/boot/dts/exynos/exynos7885-wisdom.dts
+@@ -72,6 +72,19 @@ key-power {
+ 		};
+ 	};
+ 
++	wifibt@120c0000 {
++		compatible = "samsung,exynos7885-wifibt";
++		reg = <0x0 0x120c0000 0x180>, <0x0 0x120e0000 0x180>,
++		      <0x0 0x12080000 0x180>;
++		reg-names = "r4", "m4", "cp";
++		interrupts = <GIC_SPI 57 IRQ_TYPE_LEVEL_HIGH>,
++			     <GIC_SPI 21 IRQ_TYPE_LEVEL_HIGH>,
++			     <GIC_SPI 286 IRQ_TYPE_LEVEL_HIGH>;
++		interrupt-names = "mbox", "alive", "watchdog";
++		samsung,pmu-syscon = <&pmu_system_controller>;
++		memory-region = <&wifibt_mem>;
++	};
++
+ 	memory@80000000 {
+ 		device_type = "memory";
+ 		/* 0xbd500000-0xbfffffff belongs to the secure world. */
+@@ -144,13 +157,22 @@ firmware@e0000000 {
+ 			no-map;
+ 		};
+ 
+-		wifibt@e9000000 {
++		wifibt_mem: wifibt@e9000000 {
+ 			reg = <0x0 0xe9000000 0x400000>;
+ 			no-map;
+ 		};
+ 
+-		abox@e9400000 {
+-			reg = <0x0 0xe9400000 0x400000>;
++		/*
++		 * The vendor reserves 4 MiB. The mainline ABOX driver wants 12 MiB
++		 * and a playback ring behind it; overlays cannot reserve memory.
++		 */
++		abox_mem: abox@e9400000 {
++			reg = <0x0 0xe9400000 0xc00000>;
++			no-map;
++		};
++
++		abox_pcm_mem: abox-pcm@ea000000 {
++			reg = <0x0 0xea000000 0x20000>;
+ 			no-map;
+ 		};
+ 
+-- 
+2.51.0
+

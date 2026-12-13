@@ -1,0 +1,51 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Wisdom <wisdom@localhost>
+Date: Sun, 13 Dec 2026 07:54:48 -0300
+Subject: [PATCH] arm64: dts: exynos7885-wisdom-sd: prepare audio clocks and
+ camera memory
+
+The DISPAUD clock driver probes from init memory, so it cannot come from an
+overlay. The camera receivers take contiguous buffers of 16 MB a frame.
+
+---
+ .../boot/dts/exynos/exynos7885-wisdom-sd.dts    | 17 +++++++++++++++++
+ 1 file changed, 17 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/exynos/exynos7885-wisdom-sd.dts b/arch/arm64/boot/dts/exynos/exynos7885-wisdom-sd.dts
+index 7b7fab43c..4b310d5c2 100644
+--- a/arch/arm64/boot/dts/exynos/exynos7885-wisdom-sd.dts
++++ b/arch/arm64/boot/dts/exynos/exynos7885-wisdom-sd.dts
+@@ -9,6 +9,11 @@
+ #include "exynos7885-wisdom.dts"
+ 
+ / {
++	/* As in the base profile, plus audio clocks and room for camera frames */
++	chosen {
++		bootargs = "clk_ignore_unused pd_ignore_unused ignore_loglevel cma=128M exynos7885.dispaud=1 g_serial.use_acm=1 console=ttySAC2,115200 console=ttyGS0,115200 console=tty0 fbcon=rotate:1";
++	};
++
+ 	/* S2MPU08 LDO35 and LDO2. The vendor tree runs the card at 3.0 V. */
+ 	vmmc_sd: regulator-vmmc-sd {
+ 		compatible = "samsung,s2mpu08-acpm-ldo35";
+@@ -27,6 +32,18 @@ vqmmc_sd: regulator-vqmmc-sd {
+ 	};
+ };
+ 
++/*
++ * The display and audio block is on since S-Boot and stays on. Its clocks can
++ * only be registered during boot; the drivers behind them come as overlays.
++ */
++&cmu_dispaud {
++	status = "okay";
++};
++
++&pd_dispaud {
++	status = "okay";
++};
++
+ &mmc_2 {
+ 	status = "okay";
+ 	bus-width = <4>;
+-- 
+2.51.0
+

@@ -1,0 +1,29 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Turn the Debian of mkrootfs into the system for the tablet: unpack
+# target.tar.gz into it and set the defaults. Can run again after an update.
+# usage: mkimage DIRECTORY target.tar.gz [default locale]
+set -eu
+r=$(readlink -m "${1:?}"); [ "$r" != / ] && [ -e "$r/etc/debian_version" ]
+in_root() { env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root TERM=linux LC_ALL=C chroot "${r:?}" "$@"; }
+tar -C "$r" --keep-directory-symlink -xzf "$2"
+for v in "$r"/usr/lib/modules/*; do in_root depmod "${v##*/}"; done
+echo wisdom > "$r/etc/hostname"
+printf '127.0.0.1\tlocalhost\n127.0.1.1\twisdom\n::1\tlocalhost ip6-localhost ip6-loopback\n' > "$r/etc/hosts"
+printf 'LABEL=wisdom-root\t/\text4\tdefaults,noatime,commit=30\t0 1\n' > "$r/etc/fstab"
+sed -i -E 's/^# (en_US.UTF-8 UTF-8)/\1/' "$r/etc/locale.gen"; in_root locale-gen >/dev/null
+echo LANG=en_US.UTF-8 > "$r/etc/default/locale"
+mkdir -p "$r/etc/wisdom" "$r/var/lib/wisdom"
+[ -z "${3:-}" ] || echo "$3" > "$r/etc/wisdom/default-locale"
+in_root dconf update
+in_root passwd -l root >/dev/null
+in_root systemctl -q enable NetworkManager bluetooth lightdm
+in_root systemctl -q set-default graphical.target
+in_root systemctl -q disable NetworkManager-wait-online.service
+# Everything that has to differ between tablets is made on the first start.
+rm -f "${r:?}"/etc/ssh/ssh_host_* "${r:?}/var/lib/dbus/machine-id" "${r:?}"/etc/NetworkManager/system-connections/* \
+	"${r:?}/var/lib/systemd/random-seed" "${r:?}/root/.bash_history"
+: > "$r/etc/machine-id"
+rm -rf "${r:?}"/var/log/journal "${r:?}"/var/lib/apt/lists/*
+echo nameserver 9.9.9.9 > "$r/etc/resolv.conf"
+echo "system ready: $(du -sxh "$r" | cut -f1)"

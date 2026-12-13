@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Turn a raw 10-bit GRBG camera frame into a small PNG to look at.
+
+usage: wisdom-raw2png RAW WIDTH HEIGHT PNG [STEP]
+Each 2x2 cell becomes one pixel, every STEPth cell is kept. The white balance
+is the gray-world guess: this is for checking a sensor, not for photography.
+"""
+import array, struct, sys, zlib
+
+raw, w, h, out = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
+step = 2 * int(sys.argv[5]) if len(sys.argv) > 5 else 4
+px = array.array("H")
+with open(raw, "rb") as f:
+    data = f.read()
+px.frombytes(data[:len(data) // 2 * 2])
+stride = len(px) // h
+print(f"{len(data)} bytes, stride {stride} px, min {min(px)}, max {max(px)}, mean {sum(px) / len(px):.1f}")
+rows = []
+for y in range(0, h - 1, step):
+    a, b = px[y * stride:y * stride + w], px[(y + 1) * stride:(y + 1) * stride + w]
+    rows.append((b[0::step], [(g1 + g2) / 2 for g1, g2 in zip(a[0::step], b[1::step])], a[1::step]))
+    # GRBG: row 0 is G R, row 1 is B G
+    rows[-1] = (a[1::step], rows[-1][1], b[0::step])
+black = 64
+luts = []
+means = [sum(sum(r[c]) for r in rows) / sum(len(r[c]) for r in rows) - black for c in range(3)]
+top = sorted(v for r in rows for v in r[1])
+top = max(top[int(len(top) * .99)] - black, 1)
+print("black-corrected mean R %.1f G %.1f B %.1f" % tuple(means))
+for c in range(3):
+    g = max(means[1], 1) / max(means[c], 1)
+    luts.append(lambda v, g=g: min(255, max(0, int(255 * max(0, min(1, (v - black) * g / top)) ** (1 / 2.2)))))
+img = b"".join(b"\0" + bytes(x for t in zip(*[[luts[c](v) for v in r[c]] for c in range(3)]) for x in t) for r in rows)
+def chunk(t, d):
+    return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+with open(out, "wb") as f:
+    f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", len(rows[0][0]), len(rows), 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(img, 9)) + chunk(b"IEND", b""))

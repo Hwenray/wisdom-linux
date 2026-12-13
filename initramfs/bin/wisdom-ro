@@ -1,0 +1,11 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Make the internal eMMC (and its boot/RPMB areas) read-only in this kernel.
+for b in /sys/class/block/mmcblk*; do
+	[ -e "$b" ] || continue
+	d=${b##*/}
+	disk=${d%%p[0-9]*}; disk=${disk%%boot[0-9]*}
+	# An eMMC has type MMC; a removable card has type SD.
+	[ "$(cat /sys/class/block/"$disk"/device/type 2>/dev/null)" = SD ] && continue
+	[ -b "/dev/$d" ] && blockdev --setro "/dev/$d"
+done

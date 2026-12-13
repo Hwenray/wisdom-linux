@@ -1,0 +1,11 @@
+# uniLoader for SM-P205 (wisdom). The gta3xl board is used unmodified: same
+# SoC, same inherited framebuffer (0xec000000, 1200x1920, 32 bpp).
+# Address choices are explained in docs/BOOT-STRATEGY.md.
+CONFIG_POSITION_INDEPENDENT=y
+CONFIG_LINUX_KRNL_HEADER_IMG=y
+# CONFIG_COMPRESS_GZIP is not set
+CONFIG_EXYNOS_7885=y
+CONFIG_SAMSUNG_GTA3XL=y
+CONFIG_TEXT_BASE=0x87000000
+CONFIG_PAYLOAD_ENTRY=0x80200000
+CONFIG_RAMDISK_ENTRY=0x84000000

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=On-screen keyboard
+Name[pt_BR]=Teclado na tela
+Name[es]=Teclado en pantalla
+Exec=/opt/wisdom/bin/wisdom-keyboard
+Icon=input-keyboard
+Categories=Utility;Accessibility;

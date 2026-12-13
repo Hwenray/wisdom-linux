@@ -1,0 +1,23 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Join a Wi-Fi network. Reads two base64 lines from the terminal, name and
+# password, with echo off; they reach no command line, log or history.
+C=/etc/NetworkManager/system-connections/wisdom-wifi.nmconnection
+trap 'stty echo' EXIT
+stty -echo; echo READY; read -r n; read -r p; stty echo
+rm -f /run/NetworkManager/conf.d/99-wisdom-nowifi.conf
+umask 077
+python3 - "$C" <<XX
+import base64, sys
+name, psk = base64.b64decode("$n"), base64.b64decode("$p").decode()
+esc = psk.replace("\\\\", "\\\\\\\\").replace(" ", "\\\\s")
+sec = f"\n[wifi-security]\nkey-mgmt=wpa-psk\npsk={esc}\n" if psk else ""
+ssid = "".join(f"{b};" for b in name)
+open(sys.argv[1], "w").write(f"[connection]\nid=wisdom-wifi\ntype=wifi\ninterface-name=wlan0\n\n[wifi]\nmode=infrastructure\nssid={ssid}\n{sec}\n[ipv4]\nmethod=auto\n\n[ipv6]\nmethod=auto\n")
+XX
+systemctl reload NetworkManager; nmcli connection reload; nmcli device set wlan0 managed yes; sleep 4
+if nmcli -w 45 connection up wisdom-wifi >/run/wifi-join.log 2>&1; then
+	echo "RESULT connected"
+else
+	echo "RESULT failed: $(tail -n 1 /run/wifi-join.log)"
+fi

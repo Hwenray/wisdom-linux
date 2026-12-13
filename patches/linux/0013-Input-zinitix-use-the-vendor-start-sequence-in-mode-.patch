@@ -1,0 +1,155 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Wisdom <wisdom@localhost>
+Date: Sun, 13 Dec 2026 08:31:32 -0300
+Subject: [PATCH] Input: zinitix: use the vendor start sequence in mode 0
+
+In mode 0 the ZT75xx reports up to ten contacts. Reading five let phantom
+contacts of a damaged panel occupy every slot. Tell the chip that the cover
+is open and that a charger may be present, and use the delays of the vendor
+driver. Parse the mode before the input device and its slots are set up.
+
+---
+ drivers/input/touchscreen/zinitix.c | 53 ++++++++++++++++++++---------
+ 1 file changed, 37 insertions(+), 16 deletions(-)
+
+diff --git a/drivers/input/touchscreen/zinitix.c b/drivers/input/touchscreen/zinitix.c
+index e7b683a55..7d108714b 100644
+--- a/drivers/input/touchscreen/zinitix.c
++++ b/drivers/input/touchscreen/zinitix.c
+@@ -134,9 +134,16 @@
+ 
+ /* Mode 0 coordinates lack the minor_width and angle bytes */
+ #define TOUCH_POINT_MODE_0_COORD_SIZE		6
++#define TOUCH_POINT_MODE_0_FINGER_NUM		10
++
++#define ZINITIX_COVER_CONTROL			0x023e
++#define ZINITIX_COVER_OPEN			0x0200
+ 
+ #define CHIP_ON_DELAY				15 // ms
+ #define FIRMWARE_ON_DELAY			40 // ms
++/* The ZT75xx checks its larger flash before it starts. */
++#define MODE_0_CHIP_ON_DELAY			50 // ms
++#define MODE_0_FIRMWARE_ON_DELAY		150 // ms
+ 
+ struct point_coord {
+ 	__le16	x;
+@@ -152,7 +159,7 @@ struct touch_event {
+ 	__le16	status;
+ 	u8	finger_mask;
+ 	u8	time_stamp;
+-	struct point_coord point_coord[MAX_SUPPORTED_FINGER_NUM];
++	struct point_coord point_coord[TOUCH_POINT_MODE_0_FINGER_NUM];
+ };
+ 
+ struct bt541_ts_data {
+@@ -288,6 +295,16 @@ static int zinitix_init_touch(struct bt541_ts_data *bt541)
+ 		if (error)
+ 			return error;
+ 
++		error = zinitix_write_u16(client, ZINITIX_COVER_CONTROL,
++					  ZINITIX_COVER_OPEN);
++		if (error)
++			return error;
++
++		/* Filter the noise of a charger; its presence is not known. */
++		error = zinitix_write_u16(client, ZINITIX_USB_DETECT, 1);
++		if (error)
++			return error;
++
+ 		goto clear_queue;
+ 	}
+ 
+@@ -411,7 +428,7 @@ static int zinitix_send_power_on_sequence(struct bt541_ts_data *bt541)
+ 			"Failed to send power sequence (program start)\n");
+ 		return error;
+ 	}
+-	msleep(FIRMWARE_ON_DELAY);
++	msleep(bt541->zinitix_mode ? FIRMWARE_ON_DELAY : MODE_0_FIRMWARE_ON_DELAY);
+ 
+ 	return 0;
+ }
+@@ -462,7 +479,8 @@ static irqreturn_t zinitix_ts_irq_handler(int irq, void *bt541_handler)
+ 	struct i2c_client *client = bt541->client;
+ 	struct touch_event touch_event;
+ 	size_t coord_size = sizeof(struct point_coord);
+-	size_t event_size = sizeof(struct touch_event);
++	unsigned int fingers = MAX_SUPPORTED_FINGER_NUM;
++	size_t event_size;
+ 	unsigned long finger_mask;
+ 	__le16 icon_events;
+ 	int error;
+@@ -472,9 +490,10 @@ static irqreturn_t zinitix_ts_irq_handler(int irq, void *bt541_handler)
+ 
+ 	if (bt541->zinitix_mode == 0) {
+ 		coord_size = TOUCH_POINT_MODE_0_COORD_SIZE;
+-		event_size = offsetof(struct touch_event, point_coord) +
+-			     MAX_SUPPORTED_FINGER_NUM * coord_size;
++		fingers = TOUCH_POINT_MODE_0_FINGER_NUM;
+ 	}
++	event_size = offsetof(struct touch_event, point_coord) +
++		     fingers * coord_size;
+ 
+ 	error = zinitix_read_data(bt541->client, ZINITIX_POINT_STATUS_REG,
+ 				  &touch_event, event_size);
+@@ -496,8 +515,8 @@ static irqreturn_t zinitix_ts_irq_handler(int irq, void *bt541_handler)
+ 
+ 	/* In mode 0 this byte is a count; go by the state of each contact. */
+ 	finger_mask = bt541->zinitix_mode ? touch_event.finger_mask :
+-					    GENMASK(MAX_SUPPORTED_FINGER_NUM - 1, 0);
+-	for_each_set_bit(i, &finger_mask, MAX_SUPPORTED_FINGER_NUM) {
++					    GENMASK(fingers - 1, 0);
++	for_each_set_bit(i, &finger_mask, fingers) {
+ 		const struct point_coord *p = (void *)touch_event.point_coord +
+ 					      i * coord_size;
+ 
+@@ -526,7 +545,7 @@ static int zinitix_start(struct bt541_ts_data *bt541)
+ 		return error;
+ 	}
+ 
+-	msleep(CHIP_ON_DELAY);
++	msleep(bt541->zinitix_mode ? CHIP_ON_DELAY : MODE_0_CHIP_ON_DELAY);
+ 
+ 	error = zinitix_send_power_on_sequence(bt541);
+ 	if (error) {
+@@ -620,7 +639,9 @@ static int zinitix_init_input_dev(struct bt541_ts_data *bt541)
+ 		return -EINVAL;
+ 	}
+ 
+-	error = input_mt_init_slots(input_dev, MAX_SUPPORTED_FINGER_NUM,
++	error = input_mt_init_slots(input_dev, bt541->zinitix_mode ?
++				    MAX_SUPPORTED_FINGER_NUM :
++				    TOUCH_POINT_MODE_0_FINGER_NUM,
+ 				    INPUT_MT_DIRECT | INPUT_MT_DROP_UNUSED);
+ 	if (error) {
+ 		dev_err(&bt541->client->dev,
+@@ -697,13 +718,6 @@ static int zinitix_ts_probe(struct i2c_client *client)
+ 		}
+ 	}
+ 
+-	error = zinitix_init_input_dev(bt541);
+-	if (error) {
+-		dev_err(&client->dev,
+-			"Failed to initialize input device: %d\n", error);
+-		return error;
+-	}
+-
+ 	error = device_property_read_u32(&client->dev, "zinitix,mode",
+ 					 &bt541->zinitix_mode);
+ 	if (error < 0) {
+@@ -722,6 +736,13 @@ static int zinitix_ts_probe(struct i2c_client *client)
+ 		return -EINVAL;
+ 	}
+ 
++	error = zinitix_init_input_dev(bt541);
++	if (error) {
++		dev_err(&client->dev,
++			"Failed to initialize input device: %d\n", error);
++		return error;
++	}
++
+ 	return 0;
+ }
+ 
+-- 
+2.51.0
+

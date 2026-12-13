@@ -1,0 +1,121 @@
+From 1de7cdd17a13e86904f093aeac77173ffd3e810a Mon Sep 17 00:00:00 2001
+From: Project Wisdom <wisdom@localhost>
+Date: Sun, 13 Dec 2026 11:12:19 -0300
+Subject: [PATCH 15/15] arm64: dts: exynos7885-wisdom: display memory, cover
+ switch, reboot modes
+
+Also enable the GPU clocks and power domain in the card profile.
+---
+ .../boot/dts/exynos/exynos7885-wisdom-sd.dts  | 15 +++++++-
+ .../boot/dts/exynos/exynos7885-wisdom.dts     | 34 ++++++++++++++++---
+ 2 files changed, 44 insertions(+), 5 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/exynos/exynos7885-wisdom-sd.dts b/arch/arm64/boot/dts/exynos/exynos7885-wisdom-sd.dts
+index 4b310d5c2..485990401 100644
+--- a/arch/arm64/boot/dts/exynos/exynos7885-wisdom-sd.dts
++++ b/arch/arm64/boot/dts/exynos/exynos7885-wisdom-sd.dts
+@@ -9,7 +9,11 @@
+ #include "exynos7885-wisdom.dts"
+ 
+ / {
+-	/* As in the base profile, plus audio clocks and room for camera frames */
++	/*
++	 * As in the base profile, plus audio clocks and room for camera frames.
++	 * tty0 has to be the last console: as /dev/console, ttyGS0 is opened and
++	 * closed by systemd next to the shell on it, and then stops receiving.
++	 */
+ 	chosen {
+ 		bootargs = "clk_ignore_unused pd_ignore_unused ignore_loglevel cma=128M exynos7885.dispaud=1 g_serial.use_acm=1 console=ttySAC2,115200 console=ttyGS0,115200 console=tty0 fbcon=rotate:1";
+ 	};
+@@ -44,6 +48,15 @@ &pd_dispaud {
+ 	status = "okay";
+ };
+ 
++/* The GPU is left on and clocked, too. Its driver comes as an overlay. */
++&cmu_g3d {
++	status = "okay";
++};
++
++&pd_g3d {
++	status = "okay";
++};
++
+ &mmc_2 {
+ 	status = "okay";
+ 	bus-width = <4>;
+diff --git a/arch/arm64/boot/dts/exynos/exynos7885-wisdom.dts b/arch/arm64/boot/dts/exynos/exynos7885-wisdom.dts
+index f26d9a5f1..066e88ccd 100644
+--- a/arch/arm64/boot/dts/exynos/exynos7885-wisdom.dts
++++ b/arch/arm64/boot/dts/exynos/exynos7885-wisdom.dts
+@@ -72,6 +72,20 @@ key-power {
+ 		};
+ 	};
+ 
++	cover {
++		compatible = "gpio-keys";
++		pinctrl-names = "default";
++		pinctrl-0 = <&hall_int>;
++
++		switch-lid {
++			label = "Book cover";
++			linux,input-type = <EV_SW>;
++			linux,code = <SW_LID>;
++			gpios = <&gpa0 2 GPIO_ACTIVE_LOW>;
++			wakeup-source;
++		};
++	};
++
+ 	wifibt@120c0000 {
+ 		compatible = "samsung,exynos7885-wifibt";
+ 		reg = <0x0 0x120c0000 0x180>, <0x0 0x120e0000 0x180>,
+@@ -176,8 +190,13 @@ abox_pcm_mem: abox-pcm@ea000000 {
+ 			no-map;
+ 		};
+ 
+-		framebuffer@ec000000 {
++		/*
++		 * S-Boot's framebuffer is still scanned out when the display
++		 * driver turns its System MMU on.
++		 */
++		fb_mem: framebuffer@ec000000 {
+ 			reg = <0x0 0xec000000 0x1400000>;
++			iommu-addresses = <&dpu 0xec000000 0x1400000>;
+ 			no-map;
+ 		};
+ 
+@@ -285,6 +304,13 @@ grip_int: grip-int-pins {
+ 		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
+ 	};
+ 
++	hall_int: hall-int-pins {
++		samsung,pins = "gpa0-2";
++		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
++		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
++		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
++	};
++
+ 	pen_int: pen-int-pins {
+ 		samsung,pins = "gpa1-0", "gpa1-1";
+ 		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
+@@ -311,15 +337,15 @@ cam_mclk1: cam-mclk1-pins {
+ 
+ /*
+  * S-Boot reads the next boot mode from INFORM3, as written by sec_reboot() in
+- * the vendor kernel. A plain reboot goes to recovery, so that an experiment in
+- * the boot partition ends in a system that can replace it.
++ * the vendor kernel. A reboot, also one after a crash, starts this system
++ * again; "reboot recovery" and "reboot download" lead out of it.
+  */
+ &pmu_system_controller {
+ 	reboot-mode {
+ 		offset = <0x080c>;
+ 		/delete-property/ mode-charge;
+ 		/delete-property/ mode-fastboot;
+-		mode-normal = <0x12345674>;
++		mode-normal = <0x12345670>;
+ 		mode-unexpected = <0x12345674>;
+ 		mode-recovery = <0x12345674>;
+ 		mode-download = <0x12345671>;
+-- 
+2.51.0
+

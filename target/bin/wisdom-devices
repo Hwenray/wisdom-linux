@@ -1,0 +1,62 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Start the peripherals named on the command line, or those of devices.conf:
+# with "early" the ones that the desktop needs, with nothing the others.
+# A device that took the system down while starting is left out from then on,
+# until /var/lib/wisdom/starting.NAME is removed.
+B=/opt/wisdom; L=$B/bin/wisdom-load; V=/var/lib/wisdom; R=/run/wisdom
+EARLY="dvfs display gpu battery pen"; DEVICES="sound camera accelerometer light"
+[ -r $B/devices.conf ] && . $B/devices.conf
+case $1 in early) set -- $EARLY ;; "") set -- $DEVICES ;; esac
+mkdir -p $V $R
+exec 9>$R/devices.lock; flock 9
+overlay() { # an overlay can only be applied once
+	[ -e "$R/overlay.$1" ] || { $L "$1.dtbo" && : >"$R/overlay.$1"; }
+}
+mods() { local m; for m; do $L "$m" || return 1; done; }
+start() {
+	case $1 in
+	# The clocks follow the load, but never below the bootloader's: the ramp
+	# from the lowest ones could be felt. A chip that the voltages are not for
+	# keeps its fixed clocks.
+	dvfs)	if ! mods wisdom-dvfs 2>/dev/null; then echo "dvfs: not for this chip"; return 0; fi
+		mods cpufreq-dt || return 1
+		for p in /sys/devices/system/cpu/cpufreq/policy*; do
+			[ "$(cat $p/scaling_governor)" = userspace ] || continue
+			cat $p/scaling_cur_freq >$p/scaling_min_freq; echo schedutil >$p/scaling_governor
+		done ;;
+	# The panel waits for its bus and the controller for the panel, so this
+	# is the order in which nothing has to wait.
+	display) overlay display && mods exynos7885-dsim panel-himax-hx8279d-gta3xl exynos7885-dpu ;;
+	gpu)	if [ -d /sys/module/wisdom_dvfs ]; then
+			overlay gpu-dvfs && mods panfrost || return 1
+			[ -z "$GPU_MAX" ] || echo "$GPU_MAX" >/sys/class/devfreq/11500000.gpu/max_freq
+		else overlay gpu && mods panfrost; fi ;;
+	battery) overlay battery && mods wisdom-battery ;;
+	pen) overlay input && mods gpio-vibra wisdom-pen ;;
+	sound) [ -d /proc/device-tree/sound ] && : >$R/overlay.sound
+		overlay sound && $B/bin/wisdom-sound >/dev/null ;;
+	camera) overlay camera && mods dw9768 s5k-smia exynos7885-csis ;;
+	accelerometer) overlay accelerometer && mods st_accel_i2c ;;
+	light) mods i2c-gpio; overlay light && mods wisdom-light ;;
+	# Not for a tablet with a damaged panel: it reports false touches.
+	touch) overlay touch && mods zinitix ;;
+	wireless) $B/bin/wisdom-wireless ;;
+	*) echo "unknown device"; return 1 ;;
+	esac
+}
+# Every interrupt lands on CPU 0 by default: spread the busy ones.
+spread() { # name cpu
+	sed -n "s/^ *\([0-9]*\):.* $1\$/\1/p" /proc/interrupts | while read -r i; do echo "$2" >/proc/irq/$i/smp_affinity_list; done
+}
+rc=0
+for d; do
+	if [ -e "$V/starting.$d" ]; then
+		echo "$d: skipped, the system went down while starting it before"; rc=1; continue
+	fi
+	: >"$V/starting.$d"; sync -d "$V/starting.$d" 2>/dev/null || sync
+	if start "$d"; then echo "$d: started"; else echo "$d: FAILED"; rc=1; fi
+	rm -f "$V/starting.$d"
+done
+spread panfrost-job 4; spread zrn-wlbt-mbox 5
+exit $rc
