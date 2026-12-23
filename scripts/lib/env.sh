@@ -51,8 +51,8 @@ LINUX_URL=https://github.com/MachuraHarry/linux-exynos7885
 LINUX_REV=57b3b26809588cbf791cb6a1cd8d3db70b2c1fd7
 UNILOADER_URL=https://github.com/ivoszbg/uniLoader
 UNILOADER_REV=b562da46f625979f91ef2cd30242d90721d0d185
-BUSYBOX_URL=https://dl-cdn.alpinelinux.org/alpine/v3.25/main/aarch64/busybox-static-1.38.0-r9.apk
-BUSYBOX_SHA256=f8bb13c6250b78d96be79ec5447fda1ef732513ea6ff6ce1a4a2d0938372e8bc
+BUSYBOX_URL=https://dl-cdn.alpinelinux.org/alpine/v3.25/main/aarch64/busybox-static-1.38.0-r13.apk
+BUSYBOX_SHA256=7b67f19e3bda637873475a1e7073c6f5e380ec34e12065865c58b9e308afdbcb
 
 # Reproducible output: no user or host name ends up in the images.
 export KBUILD_BUILD_USER=wisdom KBUILD_BUILD_HOST=wisdom
