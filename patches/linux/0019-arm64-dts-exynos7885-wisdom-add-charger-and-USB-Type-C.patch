@@ -1,0 +1,84 @@
+From 20e25a4dc91e17327a6d25aec6af69edd7d0f6c6 Mon Sep 17 00:00:00 2001
+From: Hwenray <hwenray@outlook.com>
+Date: Wed, 23 Dec 2026 20:20:28 +0800
+Subject: [PATCH] arm64: dts: exynos7885-wisdom: add charger and USB Type-C
+ role
+
+Describe the S2MU004 charger block with the SM-P200 battery voltages and
+currents, and attach the USB Type-C connector to the DWC3 controller so it
+can switch role. The role switch is driven from userspace: the CCIC reports
+the cable state and the charger block supplies 5 V in host mode.
+
+Tested on the SM-P200: charging from a PC port, OTG host with a USB-C dock
+(xHCI root hubs) and a USB mouse.
+
+Signed-off-by: Hwenray <hwenray@outlook.com>
+---
+ .../boot/dts/exynos/exynos7885-wisdom.dts     | 39 ++++++++++++++++++-
+ 1 file changed, 37 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/exynos/exynos7885-wisdom.dts b/arch/arm64/boot/dts/exynos/exynos7885-wisdom.dts
+index 43bec6a79..e95c9f06a 100644
+--- a/arch/arm64/boot/dts/exynos/exynos7885-wisdom.dts
++++ b/arch/arm64/boot/dts/exynos/exynos7885-wisdom.dts
+@@ -470,6 +470,29 @@ pmic@3d {
+ 		compatible = "samsung,s2mu004";
+ 		reg = <0x3d>;
+ 
++		/*
++		 * Charger, 5 V boost and the connector. The charger driver uses the
++		 * connector only to find the DWC3 role switch.
++		 */
++		charger {
++			compatible = "samsung,s2mu004-charger";
++			samsung,float-voltage-microvolt = <4300000>;
++			samsung,fast-charge-current-microamp = <1800000>;
++
++			connector {
++				compatible = "usb-c-connector";
++				label = "USB-C";
++				power-role = "dual";
++				data-role = "dual";
++
++				port {
++					usb_connector_ep: endpoint {
++						remote-endpoint = <&usbdrd_dwc3_ep>;
++					};
++				};
++			};
++		};
++
+ 		mux-controller {
+ 			compatible = "samsung,s2mu004-mux";
+ 			#mux-control-cells = <0>;
+@@ -606,13 +629,25 @@ &usbdrd {
+ };
+ 
+ &usbdrd_dwc3 {
+-	/* Gadget only until there is a Type-C driver. */
+-	dr_mode = "peripheral";
++	/*
++	 * Dual role. The charger driver switches the data role and the 5 V
++	 * boost through its role attribute; the default stays gadget so the
++	 * serial console and USB Ethernet keep working at boot.
++	 */
++	dr_mode = "otg";
++	usb-role-switch;
++	role-switch-default-mode = "peripheral";
+ 	snps,quirk-frame-length-adjustment = <0x20>;
+ 	/* The vendor driver never lets the controller suspend the PHYs. */
+ 	snps,dis_u2_susphy_quirk;
+ 	snps,dis_u3_susphy_quirk;
+ 	snps,dis_enblslpm_quirk;
++
++	port {
++		usbdrd_dwc3_ep: endpoint {
++			remote-endpoint = <&usb_connector_ep>;
++		};
++	};
+ };
+ 
+ &usbdrd_phy {
+-- 
+2.56.1
+
