@@ -65,6 +65,7 @@ struct s2mu004_charger {
 	struct regmap *map;
 	struct mutex lock;
 	struct delayed_work poll;
+	struct delayed_work pd_work;
 	struct power_supply *psy;
 	struct usb_role_switch *role_sw;
 	struct i2c_adapter *ccic_ad;
@@ -82,6 +83,12 @@ struct s2mu004_charger {
 	u8 type_tries;
 	u8 rp_level;
 	u8 rp_tries;
+	u8 pd_msg_id;
+	u32 pd_ma;
+	bool pd_done;
+	bool pd_attached;
+	unsigned long pd_attach_jiffies;
+	unsigned long pd_last_src;
 };
 
 static int chg_update(struct s2mu004_charger *c, u8 reg, u8 mask, u8 val)
@@ -178,6 +185,11 @@ static void s2mu004_read_usb_type(struct s2mu004_charger *c)
 {
 	unsigned int type = 0;
 
+	if (c->pd_done) {
+		c->usb_type = POWER_SUPPLY_USB_TYPE_C;
+		return;
+	}
+
 	if (regmap_read(c->map, REG_MUIC_DEVICE_TYPE1, &type))
 		return;
 
@@ -194,6 +206,9 @@ static void s2mu004_read_usb_type(struct s2mu004_charger *c)
 
 static unsigned int s2mu004_type_ma(struct s2mu004_charger *c)
 {
+	if (c->pd_done)
+		return c->pd_ma;
+
 	/* BC1.2: DCP and CDP may draw 1.5 A, an SDP only 0.5 A. */
 	if (c->usb_type == POWER_SUPPLY_USB_TYPE_DCP ||
 	    c->usb_type == POWER_SUPPLY_USB_TYPE_CDP)
@@ -327,6 +342,26 @@ static int s2mu004_hw_init(struct s2mu004_charger *c)
 #define CCIC_MON_CC1_MASK	0x07
 #define CCIC_MON_CC2_SHIFT	3
 #define CCIC_MON_CC2_MASK	0x38
+#define CCIC_REG_MSG_SEND	0x90
+#define CCIC_REG_MSG_HDR_L	0x91
+#define CCIC_REG_MSG_HDR_H	0x92
+#define CCIC_REG_MSG_OBJ0	0x93
+#define CCIC_REG_INT_STATUS0	0xe0
+#define CCIC_REG_INT_STATUS1	0xe1
+#define CCIC_REG_INT_STATUS2	0xe2
+#define CCIC_REG_INT_STATUS4	0xe4
+#define CCIC_REG_INT_STATUS5	0xe5
+#define CCIC_ACCEPT		BIT(0)
+#define CCIC_GOODCRC		BIT(1)
+#define CCIC_PSRDY		BIT(4)
+#define CCIC_REJECT		BIT(5)
+#define CCIC_SRC_CAP		BIT(5)
+#define CCIC_WAKEUP		BIT(0)
+#define CCIC_HARD_RESET		BIT(2)
+#define CCIC_REG_ID_MONITOR	0xf8
+#define CCIC_MONITOR_SINK	0x06
+#define CCIC_PD_MSG_SRCCAP	1
+#define CCIC_PD_MSG_REQUEST	2
 #define CCIC_FSM_MANUAL_MASK	0x0f
 #define CCIC_FSM_ATTACHED_SNK	0x02
 #define CCIC_FSM_MANUAL_EN	0x04
@@ -477,6 +512,222 @@ static struct i2c_adapter *s2mu004_find_ccic(struct device *dev)
 	return NULL;
 }
 
+static int s2mu004_ccic_read32(struct s2mu004_charger *c, u8 reg, u32 *val)
+{
+	u8 b[4];
+	int i, ret;
+
+	for (i = 0; i < 4; i++) {
+		ret = s2mu004_ccic_read_reg(c, reg + i, &b[i]);
+		if (ret)
+			return ret;
+	}
+	*val = (u32)b[0] | ((u32)b[1] << 8) |
+	       ((u32)b[2] << 16) | ((u32)b[3] << 24);
+	return 0;
+}
+
+/*
+ * The charger is a USB-C PD source: it advertises Source_Capabilities and
+ * hard-resets VBUS over and over until the sink answers with a Request.
+ * Without a Request it never stays in the charging state, which looks like
+ * a charger that cannot even supply 500 mA.  The CCIC handles packet
+ * framing and GoodCRC; the sink only has to read the latched
+ * Source_Capabilities and ask for the fixed 5 V PDO.
+ */
+static int s2mu004_ccic_pd(struct s2mu004_charger *c)
+{
+	u8 mon, st0, st1, st2, st4, st5, l, h, idm;
+	u16 hdr, rh;
+	u32 pdo, req;
+	unsigned int n, i, ma = 0;
+	int ret, changed = 0;
+
+	ret = s2mu004_ccic_read_reg(c, CCIC_REG_MONITOR, &mon);
+	if (ret)
+		return ret;
+	if (!(mon & CCIC_ATTACH_MASK) ||
+	    (mon & CCIC_MONITOR_MASK) != CCIC_MONITOR_SINK) {
+		if (c->pd_done || c->pd_ma) {
+			c->pd_done = false;
+			c->pd_ma = 0;
+			changed = 1;
+		}
+		c->pd_msg_id = 0;
+		return changed;
+	}
+
+	/* The status registers are cleared by reading them. */
+	ret  = s2mu004_ccic_read_reg(c, CCIC_REG_INT_STATUS0, &st0);
+	ret |= s2mu004_ccic_read_reg(c, CCIC_REG_INT_STATUS1, &st1);
+	ret |= s2mu004_ccic_read_reg(c, CCIC_REG_INT_STATUS2, &st2);
+	ret |= s2mu004_ccic_read_reg(c, CCIC_REG_INT_STATUS4, &st4);
+	ret |= s2mu004_ccic_read_reg(c, CCIC_REG_INT_STATUS5, &st5);
+	if (ret)
+		return changed;
+	if (st0 | st1 | (st2 & ~CCIC_WAKEUP) | st4 | st5)
+		dev_info(c->dev,
+			 "PD status e0=%02x e1=%02x e2=%02x e4=%02x e5=%02x\n",
+			 st0, st1, st2, st4, st5);
+
+	if (st5 & CCIC_HARD_RESET) {
+		c->pd_msg_id = 0;
+		c->pd_ma = 0;
+		if (c->pd_done) {
+			c->pd_done = false;
+			changed = 1;
+		}
+	}
+	if (st1 & CCIC_REJECT)
+		dev_info(c->dev, "PD Request rejected\n");
+
+	/* PS_RDY means the source accepted our Request; use its current. */
+	if ((st1 & CCIC_PSRDY) && c->pd_ma && !c->pd_done) {
+		c->pd_done = true;
+		c->usb_type = POWER_SUPPLY_USB_TYPE_C;
+		s2mu004_set_input_limit(c, c->pd_ma);
+		dev_info(c->dev, "PD PS_RDY, input limit %u mA\n", c->pd_ma);
+		return 1;
+	}
+
+	/* Answer only a *fresh* Source_Capabilities.  A Request sent on a
+	 * stale latch (before the new Source_Cap arrives) gets GoodCRC but
+	 * no Accept, and the source hard-resets VBUS a moment later. */
+	if (!(st2 & CCIC_SRC_CAP))
+		return changed;
+
+	c->pd_last_src = jiffies;
+
+	if (s2mu004_ccic_read_reg(c, CCIC_REG_MSG_HDR_L, &l) ||
+	    s2mu004_ccic_read_reg(c, CCIC_REG_MSG_HDR_H, &h))
+		return changed;
+	hdr = (u16)l | ((u16)h << 8);
+	if ((hdr & 0x1f) != CCIC_PD_MSG_SRCCAP)
+		return changed;
+
+	n = (hdr >> 12) & 0x7;
+	for (i = 0; i < n && i < 7; i++) {
+		if (s2mu004_ccic_read32(c, CCIC_REG_MSG_OBJ0 + 4 * i, &pdo))
+			continue;
+		if ((pdo >> 30) != 0)	/* fixed supply PDOs only */
+			continue;
+		if (((pdo >> 10) & 0x3ff) != 100 || !(pdo & 0x3ff))
+			continue;	/* 100 * 50 mV = 5 V */
+		ma = (pdo & 0x3ff) * 10;	/* 10 mA units */
+		break;
+	}
+	if (!ma)
+		return changed;
+	if (ma > 3000)
+		ma = 3000;
+
+	/* Request: object_position 1, no suspend, comm capable, operating
+	 * current = operating and maximum current. */
+	req = BIT(28) | BIT(25) | BIT(24) |
+	      (((ma / 10) & 0x3ff) << 10) | ((ma / 10) & 0x3ff);
+	/* The CCIC owns the MessageID counter; the vendor driver reads it
+	 * from ID_MONITOR before building every message header. */
+	if (s2mu004_ccic_read_reg(c, CCIC_REG_ID_MONITOR, &idm))
+		idm = c->pd_msg_id;
+	rh = (1 << 12) | ((idm & 0x7) << 9) | (2 << 6) | CCIC_PD_MSG_REQUEST;
+
+	if (s2mu004_ccic_write_reg(c, CCIC_REG_MSG_HDR_L, rh & 0xff) ||
+	    s2mu004_ccic_write_reg(c, CCIC_REG_MSG_HDR_H, rh >> 8) ||
+	    s2mu004_ccic_write_reg(c, CCIC_REG_MSG_OBJ0 + 0, req & 0xff) ||
+	    s2mu004_ccic_write_reg(c, CCIC_REG_MSG_OBJ0 + 1, (req >> 8) & 0xff) ||
+	    s2mu004_ccic_write_reg(c, CCIC_REG_MSG_OBJ0 + 2, (req >> 16) & 0xff) ||
+	    s2mu004_ccic_write_reg(c, CCIC_REG_MSG_OBJ0 + 3, (req >> 24) & 0xff))
+		return changed;
+
+	s2mu004_ccic_write_reg(c, CCIC_REG_MSG_SEND, 0x03);
+	s2mu004_ccic_write_reg(c, CCIC_REG_MSG_SEND, 0x02);
+	c->pd_msg_id = (idm + 1) & 0x7;
+	c->pd_ma = ma;
+	c->pd_done = false;
+	dev_info(c->dev,
+		 "PD Request sent: %u mA (src hdr 0x%04x, e0=%02x e2=%02x e5=%02x)\n",
+		 ma, hdr, st0, st2, st5);
+	return changed;
+}
+
+/*
+ * PD needs a fast poll: the source only waits tSenderResponse (~25 ms) for
+ * our Request after it sends Source_Capabilities, then it retries and
+ * finally hard-resets.  The 2 s charger poll is far too slow for that, so
+ * the handshake runs from its own short-interval worker.
+ */
+static void s2mu004_pd_work(struct work_struct *work)
+{
+	struct s2mu004_charger *c = container_of(work, struct s2mu004_charger,
+						 pd_work.work);
+	unsigned long delay = 200;
+	bool changed = false;
+	u8 mon = 0;
+	int ret;
+
+	mutex_lock(&c->lock);
+	if (c->stopping) {
+		mutex_unlock(&c->lock);
+		return;
+	}
+
+	if (!c->ccic_ad) {
+		delay = 500;
+		goto resched;
+	}
+
+	ret = s2mu004_ccic_read_reg(c, CCIC_REG_MONITOR, &mon);
+	if (ret)
+		goto resched;
+
+	if (c->role != USB_ROLE_HOST && (mon & CCIC_ATTACH_MASK) &&
+	    (mon & CCIC_MONITOR_MASK) == CCIC_MONITOR_SINK) {
+		u8 lvl = 0;
+
+		if (!c->pd_attached) {
+			c->pd_attached = true;
+			c->pd_attach_jiffies = jiffies;
+			c->pd_last_src = jiffies - msecs_to_jiffies(1000);
+		}
+		if (s2mu004_ccic_pd(c) > 0)
+			changed = true;
+		delay = c->pd_done ? 200 : 10;
+
+		/* A non-PD source still advertises its current through Rp.
+		 * Give the PD exchange a head start so the slow Rp
+		 * measurement (msleeps while holding c->lock) does not
+		 * hold up the 25 ms Request window. */
+		if (!c->pd_ma && !c->pd_done && !c->rp_level &&
+		    c->rp_tries < 5 &&
+		    time_after(jiffies,
+			       c->pd_attach_jiffies + msecs_to_jiffies(1000)) &&
+		    time_after(jiffies,
+			       c->pd_last_src + msecs_to_jiffies(1000))) {
+			c->rp_tries++;
+			if (!s2mu004_ccic_measure_rp(c, &lvl) && lvl) {
+				c->rp_level = lvl;
+				s2mu004_set_input_limit(c, s2mu004_rp_ma(lvl));
+				changed = true;
+			}
+		}
+	} else if (c->pd_attached) {
+		c->pd_attached = false;
+		c->pd_last_src = 0;
+		if (c->pd_done || c->pd_ma) {
+			c->pd_done = false;
+			c->pd_ma = 0;
+			changed = true;
+		}
+	}
+
+resched:
+	if (!c->stopping)
+		schedule_delayed_work(&c->pd_work, msecs_to_jiffies(delay));
+	mutex_unlock(&c->lock);
+	if (changed && c->psy)
+		power_supply_changed(c->psy);
+}
+
 static int s2mu004_set_role(struct s2mu004_charger *c, bool host)
 {
 	int ret;
@@ -522,13 +773,14 @@ static void s2mu004_poll(struct work_struct *work)
 	if (c->stopping)
 		goto out;
 
+	if (!c->ccic_ad && c->ccic_tries < 15) {
+		c->ccic_tries++;
+		c->ccic_ad = s2mu004_find_ccic(c->dev);
+	}
+
 	if (c->auto_role) {
 		u8 v;
 
-		if (!c->ccic_ad && c->ccic_tries < 15) {
-			c->ccic_tries++;
-			c->ccic_ad = s2mu004_find_ccic(c->dev);
-		}
 		if (!s2mu004_ccic_read(c, &v)) {
 			bool want_host = (v & CCIC_ATTACH_MASK) &&
 					 ((v & CCIC_MONITOR_MASK) ==
@@ -581,19 +833,14 @@ static void s2mu004_poll(struct work_struct *work)
 		changed = true;
 	}
 
-	if (online && !c->rp_level && c->ccic_ad && c->rp_tries < 5) {
-		u8 lvl = 0;
-
-		c->rp_tries++;
-		if (!s2mu004_ccic_measure_rp(c, &lvl) && lvl) {
-			c->rp_level = lvl;
-			s2mu004_set_input_limit(c, s2mu004_rp_ma(lvl));
-			changed = true;
-		}
-	}
 	if (!online && c->rp_level) {
 		c->rp_level = 0;
 		c->rp_tries = 0;
+		changed = true;
+	}
+	if (!online && c->pd_done) {
+		c->pd_done = false;
+		c->pd_ma = 0;
 		changed = true;
 	}
 
@@ -666,6 +913,7 @@ static int s2mu004_get_property(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_CHARGE_TYPE:
 		if (c->rp_level == CCIC_RP_LEVEL_2 ||
 		    c->rp_level == CCIC_RP_LEVEL_3 ||
+		    c->pd_done ||
 		    c->usb_type == POWER_SUPPLY_USB_TYPE_DCP ||
 		    c->usb_type == POWER_SUPPLY_USB_TYPE_CDP)
 			val->intval = POWER_SUPPLY_CHARGE_TYPE_FAST;
@@ -676,7 +924,7 @@ static int s2mu004_get_property(struct power_supply *psy,
 			val->intval = POWER_SUPPLY_CHARGE_TYPE_UNKNOWN;
 		return 0;
 	case POWER_SUPPLY_PROP_USB_TYPE:
-		if (c->rp_level)
+		if (c->rp_level || c->pd_done)
 			val->intval = POWER_SUPPLY_USB_TYPE_C;
 		else
 			val->intval = c->usb_type;
@@ -932,6 +1180,7 @@ static int s2mu004_charger_probe(struct platform_device *pdev)
 	c->role = USB_ROLE_DEVICE;
 	mutex_init(&c->lock);
 	INIT_DELAYED_WORK(&c->poll, s2mu004_poll);
+	INIT_DELAYED_WORK(&c->pd_work, s2mu004_pd_work);
 	platform_set_drvdata(pdev, c);
 
 	c->map = dev_get_regmap(dev->parent, NULL);
@@ -989,6 +1238,7 @@ static int s2mu004_charger_probe(struct platform_device *pdev)
 		return ret;
 
 	schedule_delayed_work(&c->poll, msecs_to_jiffies(500));
+	schedule_delayed_work(&c->pd_work, msecs_to_jiffies(200));
 	dev_info(dev, "S2MU004 charger ready (rev %u)\n", c->dev_id);
 	return 0;
 }
@@ -1001,6 +1251,7 @@ static void s2mu004_charger_remove(struct platform_device *pdev)
 	c->stopping = true;
 	mutex_unlock(&c->lock);
 	cancel_delayed_work_sync(&c->poll);
+	cancel_delayed_work_sync(&c->pd_work);
 
 	mutex_lock(&c->lock);
 	if (c->vbus_on)
