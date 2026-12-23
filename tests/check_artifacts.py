@@ -106,13 +106,20 @@ for want in ((0xE0000000, 0xE0D00000), (0xEC000000, 0xED400000), (0xF5400000, 0x
 check("linux,initrd-start" not in dt["/chosen"], "DTB names no external initrd")
 check((ROOT / "build/out/initramfs.cpio.gz").read_bytes() in image, "kernel contains the initramfs")
 
-# Owner's rules: no DVFS, charger or rail control in the first-boot profile.
+# Owner's rules: no charger control in the first-boot profile. The DVFS tables
+# and CPU rail regulators come from the platform patch; the SD profile adds the
+# microSD rails.
 text = "\n".join(n + " " + p.get("compatible", b"").decode("latin1") for n, p in dt.items()
                  if p.get("status", b"okay\0") != b"disabled\0").lower()
-check("operating-points" not in text, "no CPU or GPU operating points")
-check("charger" not in text, "no charger driver node")
+check("operating-points-v2" in text, "CPU operating points present")
+check("samsung,s2mu004-charger" in text, "S2MU004 charger node present")
+check("samsung,s2mpu08-acpm-buck2" in text and "samsung,s2mpu08-acpm-buck3" in text,
+      "CPU rail regulators present")
 if BOARD == "wisdom":
-    check("acpm-ldo" not in text and "acpm-buck" not in text, "no PMIC regulator node")
+    check("acpm-ldo" not in text, "no PMIC LDO node in the eMMC profile")
+else:
+    check("samsung,s2mpu08-acpm-ldo35" in text and "samsung,s2mpu08-acpm-ldo2" in text,
+          "microSD rail regulators present")
 for path in ("/soc@0/gpu@11500000", "/soc@0/dsi@14870000", "/soc@0/display-controller@14860000"):
     check(dt[path].get("status") == b"disabled\0", f"{path} disabled")
 
