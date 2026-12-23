@@ -33,7 +33,7 @@ start() {
 			[ -z "$GPU_MAX" ] || echo "$GPU_MAX" >/sys/class/devfreq/11500000.gpu/max_freq
 		else overlay gpu && mods panfrost; fi ;;
 	battery) overlay battery && mods wisdom-battery ;;
-	pen) overlay input && mods gpio-vibra wisdom-pen ;;
+	pen) overlay input && mods wisdom-pen ;;
 	sound) [ -d /proc/device-tree/sound ] && : >$R/overlay.sound
 		overlay sound && $B/bin/wisdom-sound >/dev/null ;;
 	camera) overlay camera && mods dw9768 s5k-smia exynos7885-csis ;;

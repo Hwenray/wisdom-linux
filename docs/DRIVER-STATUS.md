@@ -28,7 +28,7 @@ Legenda: `[CONFIRMADO]` testado no SM-P205; `[INFERIDO]` derivado de dados;
 | UART | no kernel | exige cabo próprio; não exposta na carcaça |
 | ramoops e reinício em RECOVERY | funciona `[CONFIRMADO]` | retorno automático após travamento |
 | Medidor de bateria S2MU004 | funciona `[CONFIRMADO]` | driver somente leitura (`wisdom-battery`) |
-| Carregador S2MU004 | **sem driver** | a carga fica como o S-Boot ajustou; não habilitar ajuste de carga |
+| Carregador S2MU004 | funciona `[CONFIRMADO]` no fork SM-P200 | driver `wisdom-charger`; limite de entrada pelo Rp do Type-C (500/1500/2500 mA) |
 | Suspensão | não iniciada | nenhum port do 7885 resolveu |
 | Caneta Wacom W9019 | funciona `[CONFIRMADO]` | posição, pressão 0–4095, ponta e aproximação; só parte do sensor na unidade de desenvolvimento |
 | Touch Zinitix ZT7548 | driver entrega contatos `[CONFIRMADO]` | painel da unidade de desenvolvimento danificado; acompanhamento do dedo **não validado** |
@@ -37,7 +37,7 @@ Legenda: `[CONFIRMADO]` testado no SM-P205; `[INFERIDO]` derivado de dados;
 | Segunda entrada (MIC2) | capta ~4 % do nível da MIC1 `[CONFIRMADO]` | pode ser acoplamento; não confirmado |
 | Fone de ouvido | fluxo roda sem erro `[CONFIRMADO]` | saída não ouvida; testar com um fone |
 | Câmeras S5K4HA e S5K5E9 | imagem RAW nas duas `[CONFIRMADO]` | 30 qps; foco traseiro funciona; falta ISP |
-| Motor de vibração | funciona `[CONFIRMADO]` | — |
+| Motor de vibração (SM-P205) | funciona `[CONFIRMADO]` | a SM-P200 não tem motor |
 | Modem | não iniciado | memória reservada; fora de escopo |
 | GNSS | sem driver | memória reservada; fora de escopo |
 | Decodificação de vídeo (MFC) | **sem driver utilizável** | vídeo em software |

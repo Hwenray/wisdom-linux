@@ -22,9 +22,10 @@ Escrevi isto para o meu tablet e publiquei caso ajude alguém com o mesmo modelo
 > bootloader desbloqueado, um caminho de volta (TWRP, Odin ou Heimdall) e backup
 > próprio. Não me responsabilizo por aparelho brickado.
 
-> Minha unidade tem o painel touch trincado e o sensor da caneta parcialmente
-> morto, então o toque do dedo não foi validado aqui. A caneta funciona em parte
-> da tela.
+> Estas notas foram escritas na unidade de desenvolvimento SM-P205 (painel touch
+> trincado, sensor da caneta parcialmente morto). Este fork trata da SM-P200;
+> veja [docs/P200.md](docs/P200.md). A SM-P200 não tem motor de vibração,
+> giroscópio nem modem celular.
 
 ## O que funciona
 
@@ -36,14 +37,14 @@ Escrevi isto para o meu tablet e publiquei caso ajude alguém com o mesmo modelo
 | eMMC e microSD | funcionam |
 | USB em modo serial | funciona |
 | Botões | funcionam |
-| Caneta | posição, pressão e aproximação; só parte do meu painel responde |
+| Caneta | posição, pressão e aproximação; funciona na SM-P200; na SM-P205 a unidade de desenvolvimento tinha o sensor parcialmente morto |
 | Wi-Fi 2,4 GHz e Bluetooth 5.0 | funcionam |
-| Alto-falante, microfone e vibração | funcionam; o alto-falante em potência reduzida |
+| Alto-falante e microfone | funcionam; o alto-falante em potência reduzida |
 | Câmeras | só quadros RAW, sem ISP |
 | Acelerômetro e sensor de luz | funcionam; a leitura de luz não foi confirmada |
 | Medidor de bateria | driver somente leitura |
 | Térmica | funciona; freio em 76 °C, corte em 115 °C |
-| Touch | driver presente, não validado num painel bom |
+| Touch | funciona na SM-P200; não validado no painel danificado da SM-P205 |
 
 A evidência de cada linha está em [docs/DRIVER-STATUS.md](docs/DRIVER-STATUS.md).
 
@@ -53,12 +54,12 @@ A evidência de cada linha está em [docs/DRIVER-STATUS.md](docs/DRIVER-STATUS.m
   o vídeo roda em software e o Firefox fica limitado a H.264.
 - **Suspensão.** Nada suspende o tablet ainda. Desligar a CPU7 não a traz de
   volta, o que também descarta kexec por ora.
-- **Driver de carregador.** Só o medidor de bateria é lido. A carga fica como o
-  bootloader deixou; não deixe o tablet carregando sem supervisão.
+- **Carregador.** O fork SM-P200 traz o driver `wisdom-charger`; o limite de
+  entrada segue o Rp do Type-C (500/1500/2500 mA).
 - **Cantos do Firefox.** O WebRender na Mali-G71 deixa um quadriculado nos cantos
   da tela. Desligar o WebRender evita o defeito.
-- ISP das câmeras, sensor de proximidade, modem e GNSS.
-- Validação do touch num tablet com o painel inteiro.
+- ISP das câmeras, sensor de proximidade e GNSS. A SM-P200 não tem modem celular.
+- Motor de vibração e giroscópio não existem na SM-P200 (existem na SM-P205).
 
 ## Instalar
 

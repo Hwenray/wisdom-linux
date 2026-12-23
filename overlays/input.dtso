@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * S Pen digitizer (Wacom W9019) and vibrator. The touch screen has an overlay
+ * S Pen digitizer (Wacom W9019). The touch screen has an overlay
  * of its own, so that a tablet with a damaged panel can leave it out.
  * Buses, addresses, pins and supplies are those of the vendor device tree.
  */
@@ -20,10 +20,6 @@
 		enable-active-high;
 	};
 
-	vibrator {
-		compatible = "gpio-vibrator";
-		enable-gpios = <&gpg1 2 GPIO_ACTIVE_HIGH>;
-	};
 };
 
 &i2c_6 {

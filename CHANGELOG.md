@@ -10,6 +10,8 @@ All notable changes to this repository. Dates are ISO 8601.
 - Accelerometer mount matrix for the P200 panel.
 - BusyBox 1.38.0-r13; artifact tests updated for the current first-boot DTS.
 - `docs/P200.md`: SM-P200 notes and rootfs hints.
+- SM-P200 hardware notes: no vibration motor, gyroscope or cellular modem; the
+  SM-P205 sections that mention them say so.
 
 ## 2026-12-13 — first public snapshot
 

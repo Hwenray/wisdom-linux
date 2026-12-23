@@ -245,7 +245,7 @@ Trip points BIG: 20000, 76000, 81000, 86000, 91000 m°C (histerese 5000). **[C]*
 - **S Pen**: WACOM W90xx em `13890000.i2c` 0x56, IRQ gpa1-1, presence gpa1-0. **[C]**
 - **Botões**: POWER gpa1-7, VOL_UP gpa1-5, VOL_DOWN gpa1-6 (todos ativo-baixo). **[C]**
 - **Hall / flip cover**: `hall` (wakeup EINT 2), `flip_cover` input. **[C]**
-- **Vibração**: `sec_vib` + `/sys/class/timed_output/vibrator`, enable gpg1-2. **[C]**
+- **Vibração (SM-P205)**: `sec_vib` + `/sys/class/timed_output/vibrator`, enable gpg1-2; a SM-P200 não tem motor. **[C]**
 - **LEDs**: apenas `input1::misc` (touch). Sem LED de notificação. **[C]**
 
 ## 10. Sensores

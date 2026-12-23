@@ -38,8 +38,10 @@ The original upstream documentation and install procedure still apply; start at
 > an unlocked bootloader, a way back (TWRP, Odin or Heimdall) and your own
 > backups. I am not responsible for a bricked device.
 
-> My unit has a cracked touch panel and a partly dead pen digitizer, so finger
-> input is not validated here. The pen works on part of the screen.
+> These notes were written on the SM-P205 development unit, whose touch panel
+> was cracked and whose pen digitizer was partly dead. This fork targets the
+> SM-P200; see [docs/P200.md](docs/P200.md). The SM-P200 has no vibration
+> motor, no gyroscope and no cellular modem.
 
 ## What works
 
@@ -50,17 +52,17 @@ The original upstream documentation and install procedure still apply; start at
 | CPU and GPU DVFS | works on the chip described below |
 | eMMC and microSD | work |
 | USB serial gadget | works |
-| USB host (OTG), xHCI, USB storage | works; role follows the Type-C port |
-| Charger and OTG 5 V boost | works; charge type detection is incomplete |
+| USB host (OTG), xHCI | work; role follows the Type-C port; USB storage is enabled but a U disk is untested |
+| Charger and OTG 5 V boost | work; the Type-C Rp level sets the limit (500/1500/2500 mA) |
 | Buttons | work |
-| S Pen | position, pressure and hover work; only part of my panel responds |
+| S Pen | position, pressure and hover work on the SM-P200; the SM-P205 unit's digitizer was partly dead |
 | Wi-Fi 2.4 GHz and Bluetooth 5.0 | work |
-| Speaker, microphone, vibration | work; the speaker runs at reduced power |
+| Speaker, microphone | work; the speaker runs at reduced power |
 | Cameras | raw frames only, no ISP |
 | Accelerometer, light sensor | work; light readings are not confirmed |
 | Battery gauge | read-only driver |
 | Thermal | works; 76 °C throttle, 115 °C shutdown |
-| Touch | driver present, not validated on a good panel |
+| Touch | works on the SM-P200; not validated on the SM-P205 unit's damaged panel |
 
 The evidence for each line is in [docs/DRIVER-STATUS.md](docs/DRIVER-STATUS.md).
 
@@ -72,8 +74,8 @@ The evidence for each line is in [docs/DRIVER-STATUS.md](docs/DRIVER-STATUS.md).
   bring it back, which also rules out kexec for now.
 - **Firefox corners.** WebRender on the Mali-G71 leaves a checkered pattern in
   the screen corners. Turning WebRender off avoids it.
-- Camera ISP, proximity sensor, modem and GNSS.
-- Touch validation on a tablet with an intact panel.
+- Camera ISP, proximity sensor and GNSS. The SM-P200 has no cellular modem.
+- Vibration motor and gyroscope do not exist on the SM-P200 (the SM-P205 unit has them).
 
 ## Install
 
