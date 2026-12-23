@@ -13,7 +13,7 @@ for f in "$WISDOM_ROOT"/overlays/*.dtso; do
 	"$k/scripts/dtc/fdtoverlay" -i "$base" -o /dev/null "$o/$n.dtbo" || die "$n: does not apply"
 	say "$n.dtbo: $(stat -c %s "$o/$n.dtbo") bytes"
 done
-for n in wisdom-overlay wisdom-pen wisdom-sound wisdom-battery wisdom-light wisdom-dvfs; do
+for n in wisdom-overlay wisdom-pen wisdom-sound wisdom-battery wisdom-light wisdom-dvfs wisdom-charger; do
 	m=$BUILD/ext/$n; rm -rf "$m"; mkdir -p "$m"; cp "$WISDOM_ROOT/modules/$n"/* "$m/"
 	kmake "$k" M="$m" modules >"$BUILD/logs/ext-$n.log" 2>&1 || { tail -20 "$BUILD/logs/ext-$n.log"; die "$n: build failed"; }
 	llvm-strip -g "$m"/*.ko && cp "$m"/*.ko "$BUILD/out/"
