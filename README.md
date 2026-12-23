@@ -1,20 +1,35 @@
-# Project Wisdom
+# Project Wisdom — SM-P200
 
-![Debian 13 with XFCE running on the SM-P205](docs/images/wisdom-xfce.jpg)
+*Mainline Linux on the Samsung Galaxy Tab A 8.0 S Pen (2019), Wi-Fi-only
+SM-P200 (codename `wisdom`).*
 
-*Debian 13 + XFCE on the tablet, booted from the internal storage.*
-
-Mainline Linux on the Samsung Galaxy Tab A 8.0 S Pen (2019), model **SM-P205**,
-codename `wisdom`. The SoC is an Exynos 7904 (Exynos 7885 silicon), with 3 GB of
-RAM, a 1200 × 1920 panel, a Mali-G71 MP2, 32 GB of eMMC, a microSD slot and a
-Samsung SCSC chip for Wi-Fi and Bluetooth.
+This is a fork of [jvribeiro98/wisdom-linux](https://github.com/jvribeiro98/wisdom-linux),
+the original SM-P205 port, run as an independent project for the SM-P200. The
+SoC is an Exynos 7904 (Exynos 7885 silicon), with 3 GB of RAM, a 1200 × 1920
+panel, a Mali-G71 MP2, 32 GB of eMMC, a microSD slot and a Samsung SCSC chip
+for Wi-Fi and Bluetooth.
 
 The port keeps the Samsung bootloader and replaces Android with a normal arm64
-Linux userspace. On my tablet Android is gone and Debian lives in the internal
-storage; the same image also boots from a microSD card.
+Linux userspace. On the test SM-P200 Android is gone and Arch Linux ARM + Phosh
+lives in the internal storage; the same image can also boot from a microSD card.
 
-I wrote this for my own tablet and published it in case it helps someone with
-the same model.
+## Changes from the SM-P205 port
+
+- S2MU004 charger, 5 V OTG boost and USB role control (`wisdom-charger`).
+- USB role follows the Type-C port: the `wisdom-usb-role` service reads the
+  CCIC and switches DWC3 between host and device. It stops the ttyGS0 getty
+  first, because an open ttyGS0 makes the gadget unbind wait forever.
+- USB host support: xHCI, SCSI, USB storage and UAS enabled in the kernel
+  configuration.
+- Accelerometer mount matrix for the P200 panel orientation.
+- BusyBox 1.38.0-r13 for the initramfs (the previous package is gone) and
+  artifact tests that follow the current first-boot device tree.
+- Notes for the Arch Linux ARM + Phosh rootfs used on the SM-P200 (zram, GTK4
+  cairo renderer, LightDM autologin, S Pen calibration) are in
+  [docs/P200.md](docs/P200.md).
+
+The original upstream documentation and install procedure still apply; start at
+[docs/TUTORIAL.md](docs/TUTORIAL.md).
 
 > **This is an experimental port, not a distribution.** Expect breakage, and do
 > not install it on a tablet you cannot recover.
@@ -35,6 +50,8 @@ the same model.
 | CPU and GPU DVFS | works on the chip described below |
 | eMMC and microSD | work |
 | USB serial gadget | works |
+| USB host (OTG), xHCI, USB storage | works; role follows the Type-C port |
+| Charger and OTG 5 V boost | works; charge type detection is incomplete |
 | Buttons | work |
 | S Pen | position, pressure and hover work; only part of my panel responds |
 | Wi-Fi 2.4 GHz and Bluetooth 5.0 | work |
@@ -53,8 +70,6 @@ The evidence for each line is in [docs/DRIVER-STATUS.md](docs/DRIVER-STATUS.md).
   software and Firefox is limited to H.264.
 - **Suspend.** Nothing suspends the tablet yet. Taking CPU7 offline does not
   bring it back, which also rules out kexec for now.
-- **Charger driver.** Only the fuel gauge is read. Charging stays as the
-  bootloader configured it; do not leave the tablet charging unattended.
 - **Firefox corners.** WebRender on the Mali-G71 leaves a checkered pattern in
   the screen corners. Turning WebRender off avoids it.
 - Camera ISP, proximity sensor, modem and GNSS.
@@ -115,11 +130,11 @@ does not replace a test on the tablet.
 
 | Path | Contents |
 |---|---|
-| `configs/` | kernel config for the SM-P205, reference config for the T510, uniLoader config |
+| `configs/` | kernel config for the SM-P200, reference config for the T510, uniLoader config |
 | `patches/linux/` | kernel and device-tree patches |
 | `patches/wlbt/` | SCSC Wi-Fi/Bluetooth adaptation |
 | `overlays/` | runtime device-tree overlays |
-| `modules/` | battery, DVFS guard, light, overlay loader, pen and sound drivers |
+| `modules/` | battery, charger, DVFS guard, light, overlay loader, pen and sound drivers |
 | `initramfs/` | BusyBox initramfs |
 | `target/` | files installed into Debian: helpers, systemd units, desktop defaults |
 | `scripts/` | build, collection and analysis tools |
@@ -136,6 +151,7 @@ does not replace a test on the tablet.
 - [ztOS](https://github.com/madesh-ops/ztOS) for the Galaxy M20, source of the
   SCSC modules adapted in `patches/wlbt/`.
 - Samsung Open Source Release Center, for the GPL kernel sources of this tablet.
+- The original [jvribeiro98/wisdom-linux](https://github.com/jvribeiro98/wisdom-linux) project.
 - Debian, Mesa/Panfrost, BusyBox and the Linux kernel community.
 - Larry Ewing for Tux; the boot logo keeps his credit in
   `target/splash/COPYING-logo`.

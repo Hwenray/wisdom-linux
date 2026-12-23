@@ -2,6 +2,15 @@
 
 All notable changes to this repository. Dates are ISO 8601.
 
+## 2026-12-23 — SM-P200 fork
+
+- S2MU004 charger, OTG 5 V boost and USB role driver (`wisdom-charger`).
+- `wisdom-usb-role` service: host/device follows the Type-C port; xHCI, SCSI,
+  USB storage and UAS enabled.
+- Accelerometer mount matrix for the P200 panel.
+- BusyBox 1.38.0-r13; artifact tests updated for the current first-boot DTS.
+- `docs/P200.md`: SM-P200 notes and rootfs hints.
+
 ## 2026-12-13 — first public snapshot
 
 First public tree, exported from the development branch. It is a bring-up
