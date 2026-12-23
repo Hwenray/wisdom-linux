@@ -16,7 +16,7 @@ done
 cp -r "$o/overlays" "$t/opt/wisdom/"; cp "$s"/bin/* "$t/opt/wisdom/bin/"; cp "$s/devices.conf" "$t/opt/wisdom/"
 cp "$s/splash/boot.jpg" "$s/splash/black.jpg" "$s/splash/COPYING-logo" "$t/opt/wisdom/splash/"
 cp -r "$s"/image/overlay/* "$t/"; cp "$s"/systemd/*.service "$w/"
-ln -s ../wisdom-devices.service "$w/multi-user.target.wants/"; ln -s ../wisdom-display.service "$w/multi-user.target.wants/"
+ln -s ../wisdom-devices.service "$w/multi-user.target.wants/"; ln -s ../wisdom-display.service "$w/multi-user.target.wants/"; ln -s ../wisdom-usb-role.service "$w/multi-user.target.wants/"
 ln -s ../wisdom-setup.service "$w/graphical.target.wants/"
 find "$t" -type d -exec chmod 755 {} +; find "$t" -type f -exec chmod 644 {} +; chmod 755 "$t"/opt/wisdom/bin/*
 if grep -rlI $'\r' "$t"; then die "files with CRLF line ends"; fi

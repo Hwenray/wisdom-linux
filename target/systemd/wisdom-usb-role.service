@@ -1,0 +1,13 @@
+[Unit]
+Description=Project Wisdom USB host or device role
+After=wisdom-ready.service systemd-udevd.service
+ConditionPathExists=/opt/wisdom/bin/wisdom-usb-role
+
+[Service]
+Type=simple
+ExecStart=/opt/wisdom/bin/wisdom-usb-role
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

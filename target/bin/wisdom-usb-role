@@ -1,0 +1,42 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Project Wisdom: follow the Type-C port.
+# A source port (OTG adapter, dock) becomes host with 5 V out; a sink port
+# (PC, charger) becomes device and charging. ttyGS0 is the USB serial
+# console and holds the gadget open, so it has to be stopped before the
+# controller can switch to host.
+PATH=/usr/bin:/usr/sbin:/bin:/sbin
+D=/sys/bus/platform/devices/13840000.i2c:pmic@3d:charger
+
+while :; do
+	cur=$(cat "$D/role" 2>/dev/null)
+	if [ -z "$cur" ]; then
+		sleep 1
+		continue
+	fi
+	if [ "$cur" = auto ]; then
+		echo device > "$D/role" 2>/dev/null
+		cur=device
+	fi
+	v=$(i2cget -y 1 0x3c 0xb4 2>/dev/null)
+	want=device
+	if [ -n "$v" ]; then
+		n=$((v))
+		if [ $((n & 0x02)) -ne 0 ] && [ $((n & 0x0e)) -eq 10 ]; then
+			want=host
+		fi
+	fi
+	if [ "$want" != "$cur" ]; then
+		if [ "$want" = host ]; then
+			systemctl stop serial-getty@ttyGS0.service 2>/dev/null
+			sleep 1
+		fi
+		echo "$want" > "$D/role" 2>/dev/null
+		if [ "$want" = device ] && [ -e /etc/wisdom/usb-root-shell ]; then
+			sleep 2
+			[ -c /dev/ttyGS0 ] && systemctl start serial-getty@ttyGS0.service 2>/dev/null
+		fi
+		sleep 1
+	fi
+	sleep 1
+done
