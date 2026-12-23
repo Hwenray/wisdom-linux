@@ -5,12 +5,10 @@
  *
  * Register layout, limits and every sequence below follow Samsung's
  * GPL-licensed drivers/battery_v2/s2mu004_charger.c from the vendor kernel.
- * Mainline has no Type-C/MUIC driver for this PMIC. VBUS is polled and the
- * USB data role is driven from userspace through the "role" attribute (see
- * target/bin/wisdom-usb-role, which reads the CCIC and stops the ttyGS0
- * getty before asking for host mode). "role" = host enables the 5 V boost and
- * moves DWC3 to host mode; "role" = device disables the boost and lets the
- * next poll start charging.
+ * Mainline has no Type-C/MUIC driver for this PMIC, so VBUS is polled and the
+ * USB data role is changed by hand through this platform device's "role"
+ * attribute. "role" = host enables the 5 V boost and moves DWC3 to host mode;
+ * "role" = device disables the boost and lets the next poll start charging.
  *
  * The charger is the only part of the PMIC that is touched: no ADC read, no
  * thermal loop and no interrupt handlers. The 80 s watchdog is kicked by the
@@ -82,6 +80,8 @@ struct s2mu004_charger {
 	unsigned int dev_id;
 	u8 usb_type;
 	u8 type_tries;
+	u8 rp_level;
+	u8 rp_tries;
 };
 
 static int chg_update(struct s2mu004_charger *c, u8 reg, u8 mask, u8 val)
@@ -319,20 +319,138 @@ static int s2mu004_hw_init(struct s2mu004_charger *c)
 #define CCIC_ATTACH_MASK	0x02
 #define CCIC_MONITOR_MASK	0x0e
 #define CCIC_MONITOR_SOURCE	0x0a
+#define CCIC_REG_PORT		0x18
+#define CCIC_REG_SET_RP		0x1f
+#define CCIC_REG_RPRD		0x27
+#define CCIC_REG_CC12		0x28
+#define CCIC_REG_MON1		0xb3
+#define CCIC_MON_CC1_MASK	0x07
+#define CCIC_MON_CC2_SHIFT	3
+#define CCIC_MON_CC2_MASK	0x38
+#define CCIC_FSM_MANUAL_MASK	0x0f
+#define CCIC_FSM_ATTACHED_SNK	0x02
+#define CCIC_FSM_MANUAL_EN	0x04
+#define CCIC_THRESH_685MV	20
+#define CCIC_THRESH_1328MV	35
+#define CCIC_THRESH_2057MV	52
+#define CCIC_USBPD_RD		0x02
+#define CCIC_USBPD_RA		0x04
+#define CCIC_RP_LEVEL_DEFAULT	1
+#define CCIC_RP_LEVEL_2		2
+#define CCIC_RP_LEVEL_3		3
 
-static int s2mu004_ccic_read(struct s2mu004_charger *c, u8 *val)
+static int s2mu004_ccic_read_reg(struct s2mu004_charger *c, u8 reg, u8 *val)
 {
 	union i2c_smbus_data data;
 	int ret;
 
 	if (!c->ccic_ad)
 		return -ENODEV;
-	ret = i2c_smbus_xfer(c->ccic_ad, CCIC_ADDR, 0, I2C_SMBUS_READ,
-			     CCIC_REG_MONITOR, I2C_SMBUS_BYTE_DATA, &data);
+	ret = i2c_smbus_xfer(c->ccic_ad, CCIC_ADDR, 0, I2C_SMBUS_READ, reg,
+			     I2C_SMBUS_BYTE_DATA, &data);
 	if (ret)
 		return ret;
 	*val = data.byte;
 	return 0;
+}
+
+static int s2mu004_ccic_write_reg(struct s2mu004_charger *c, u8 reg, u8 val)
+{
+	union i2c_smbus_data data;
+
+	if (!c->ccic_ad)
+		return -ENODEV;
+	data.byte = val;
+	return i2c_smbus_xfer(c->ccic_ad, CCIC_ADDR, 0, I2C_SMBUS_WRITE, reg,
+			      I2C_SMBUS_BYTE_DATA, &data);
+}
+
+static int s2mu004_ccic_read(struct s2mu004_charger *c, u8 *val)
+{
+	return s2mu004_ccic_read_reg(c, CCIC_REG_MONITOR, val);
+}
+
+/*
+ * The vendor CCIC driver tells the Type-C source's advertised current by
+ * comparing the CC voltage against two thresholds.  LEVEL_DEFAULT means a
+ * 500 mA source, LEVEL_2 1.5 A and LEVEL_3 3 A.  The registers are put back
+ * afterwards so the CCIC's own attach state machine keeps running.
+ */
+static int s2mu004_ccic_measure_rp(struct s2mu004_charger *c, u8 *level)
+{
+	u8 cc12 = 0, rprd = 0, setrp = 0, port = 0, val;
+	u8 cc1, cc2;
+	int ret;
+
+	*level = 0;
+	ret = s2mu004_ccic_read_reg(c, CCIC_REG_CC12, &cc12);
+	if (ret)
+		return ret;
+	ret = s2mu004_ccic_read_reg(c, CCIC_REG_RPRD, &rprd);
+	if (ret)
+		return ret;
+	ret = s2mu004_ccic_read_reg(c, CCIC_REG_SET_RP, &setrp);
+	if (ret)
+		return ret;
+	ret = s2mu004_ccic_read_reg(c, CCIC_REG_PORT, &port);
+	if (ret)
+		return ret;
+
+	ret = s2mu004_ccic_write_reg(c, CCIC_REG_CC12,
+				     (cc12 & ~CCIC_FSM_MANUAL_MASK) |
+				     CCIC_FSM_ATTACHED_SNK);
+	if (ret)
+		goto restore;
+	ret = s2mu004_ccic_write_reg(c, CCIC_REG_RPRD,
+				     rprd | CCIC_FSM_MANUAL_EN);
+	if (ret)
+		goto restore;
+	ret = s2mu004_ccic_write_reg(c, CCIC_REG_SET_RP, CCIC_THRESH_1328MV);
+	if (ret)
+		goto restore;
+	msleep(20);
+	ret = s2mu004_ccic_read_reg(c, CCIC_REG_MON1, &val);
+	if (ret)
+		goto restore;
+	cc1 = val & CCIC_MON_CC1_MASK;
+	cc2 = (val & CCIC_MON_CC2_MASK) >> CCIC_MON_CC2_SHIFT;
+	if (cc1 == CCIC_USBPD_RA && cc2 == CCIC_USBPD_RA) {
+		*level = CCIC_RP_LEVEL_3;
+	} else {
+		ret = s2mu004_ccic_write_reg(c, CCIC_REG_SET_RP,
+					     CCIC_THRESH_685MV);
+		if (ret)
+			goto restore;
+		msleep(20);
+		ret = s2mu004_ccic_read_reg(c, CCIC_REG_MON1, &val);
+		if (ret)
+			goto restore;
+		cc1 = val & CCIC_MON_CC1_MASK;
+		cc2 = (val & CCIC_MON_CC2_MASK) >> CCIC_MON_CC2_SHIFT;
+		if (cc1 == CCIC_USBPD_RD || cc2 == CCIC_USBPD_RD)
+			*level = CCIC_RP_LEVEL_DEFAULT;
+		else
+			*level = CCIC_RP_LEVEL_2;
+	}
+restore:
+	s2mu004_ccic_write_reg(c, CCIC_REG_SET_RP, setrp);
+	msleep(20);
+	s2mu004_ccic_write_reg(c, CCIC_REG_CC12, cc12);
+	s2mu004_ccic_write_reg(c, CCIC_REG_RPRD, rprd);
+	s2mu004_ccic_write_reg(c, CCIC_REG_PORT, port);
+	return ret;
+}
+
+static unsigned int s2mu004_rp_ma(u8 level)
+{
+	switch (level) {
+	case CCIC_RP_LEVEL_3:
+		return 2500;
+	case CCIC_RP_LEVEL_2:
+		return 1500;
+	default:
+		return 500;
+	}
 }
 
 static struct i2c_adapter *s2mu004_find_ccic(struct device *dev)
@@ -463,6 +581,22 @@ static void s2mu004_poll(struct work_struct *work)
 		changed = true;
 	}
 
+	if (online && !c->rp_level && c->ccic_ad && c->rp_tries < 5) {
+		u8 lvl = 0;
+
+		c->rp_tries++;
+		if (!s2mu004_ccic_measure_rp(c, &lvl) && lvl) {
+			c->rp_level = lvl;
+			s2mu004_set_input_limit(c, s2mu004_rp_ma(lvl));
+			changed = true;
+		}
+	}
+	if (!online && c->rp_level) {
+		c->rp_level = 0;
+		c->rp_tries = 0;
+		changed = true;
+	}
+
 	/* Keep the 80 s watchdog happy and recover from a watchdog reset. */
 	ret = regmap_read(c->map, REG_CHG_CTRL13, &ctrl13);
 	if (!ret && !(ctrl13 & BIT(1))) {
@@ -530,16 +664,22 @@ static int s2mu004_get_property(struct power_supply *psy,
 			val->intval = POWER_SUPPLY_HEALTH_GOOD;
 		return 0;
 	case POWER_SUPPLY_PROP_CHARGE_TYPE:
-		if (c->usb_type == POWER_SUPPLY_USB_TYPE_DCP ||
+		if (c->rp_level == CCIC_RP_LEVEL_2 ||
+		    c->rp_level == CCIC_RP_LEVEL_3 ||
+		    c->usb_type == POWER_SUPPLY_USB_TYPE_DCP ||
 		    c->usb_type == POWER_SUPPLY_USB_TYPE_CDP)
 			val->intval = POWER_SUPPLY_CHARGE_TYPE_FAST;
-		else if (c->usb_type == POWER_SUPPLY_USB_TYPE_SDP)
+		else if (c->rp_level == CCIC_RP_LEVEL_DEFAULT ||
+			 c->usb_type == POWER_SUPPLY_USB_TYPE_SDP)
 			val->intval = POWER_SUPPLY_CHARGE_TYPE_STANDARD;
 		else
 			val->intval = POWER_SUPPLY_CHARGE_TYPE_UNKNOWN;
 		return 0;
 	case POWER_SUPPLY_PROP_USB_TYPE:
-		val->intval = c->usb_type;
+		if (c->rp_level)
+			val->intval = POWER_SUPPLY_USB_TYPE_C;
+		else
+			val->intval = c->usb_type;
 		return 0;
 	case POWER_SUPPLY_PROP_VOLTAGE_MAX:
 		ret = regmap_read(c->map, REG_CHG_CTRL6, &reg);
@@ -634,6 +774,7 @@ static const struct power_supply_desc s2mu004_psy_desc = {
 	.usb_types		= (1 << POWER_SUPPLY_USB_TYPE_SDP) |
 				  (1 << POWER_SUPPLY_USB_TYPE_CDP) |
 				  (1 << POWER_SUPPLY_USB_TYPE_DCP) |
+				  (1 << POWER_SUPPLY_USB_TYPE_C) |
 				  (1 << POWER_SUPPLY_USB_TYPE_UNKNOWN),
 	.charge_types		= (1 << POWER_SUPPLY_CHARGE_TYPE_UNKNOWN) |
 				  (1 << POWER_SUPPLY_CHARGE_TYPE_NONE) |
@@ -739,8 +880,9 @@ static ssize_t regs_show(struct device *dev, struct device_attribute *attr,
 			v = 0x100;
 		n += sysfs_emit_at(buf, n, "0x%02x=0x%02x ", regs[i], v);
 	}
-	n += sysfs_emit_at(buf, n, "usb_type=%u tries=%u\n", c->usb_type,
-			   c->type_tries);
+	n += sysfs_emit_at(buf, n, "usb_type=%u tries=%u rp=%u rptries=%u\n",
+			   c->usb_type, c->type_tries, c->rp_level,
+			   c->rp_tries);
 	mutex_unlock(&c->lock);
 	return n;
 }
@@ -810,12 +952,11 @@ static int s2mu004_charger_probe(struct platform_device *pdev)
 			c->role_sw = sw;
 	}
 
-	c->auto_role = true;
 	c->ccic_ad = s2mu004_find_ccic(dev);
 	if (c->ccic_ad)
-		dev_info(dev, "USB role follows the Type-C port (auto)\n");
+		dev_info(dev, "CCIC found; USB role is driven from userspace\n");
 	else
-		dev_info(dev, "CCIC not ready yet, will retry\n");
+		dev_info(dev, "CCIC not ready yet, will be probed from the poll\n");
 
 	if (device_property_read_u32(dev, "samsung,float-voltage-microvolt",
 				     &c->float_uv))
