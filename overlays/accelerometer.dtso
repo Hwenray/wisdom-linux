@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * LIS2DS12 accelerometer. Bus, address, pin and interrupt are those of the
- * vendor device tree (hsi2c@13990000/lis2ds@1D). No mount-matrix until the
- * axes have been measured.
+ * vendor device tree (hsi2c@13990000/lis2ds@1D). Mount matrix: the vendor st,orientation
+ * frame turned 180 degrees about z.
  */
 /dts-v1/;
 /plugin/;
@@ -23,6 +23,7 @@
 		interrupts = <3 IRQ_TYPE_LEVEL_HIGH>;
 		pinctrl-names = "default";
 		pinctrl-0 = <&acc_int>;
+		mount-matrix = "1", "0", "0", "0", "-1", "0", "0", "0", "1";
 	};
 };
 
