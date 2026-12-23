@@ -22,3 +22,8 @@ for m in ecb cmac aes_generic ecdh_generic; do modprobe -q $m; done
 $L scsc_wlan && $L scsc_bt || exit 1
 sleep 2; rfkill unblock bluetooth; ip link set wlan0 up
 echo "wlan0: $(cat /sys/class/net/wlan0/operstate), bluetooth: $(ls /sys/class/bluetooth)"
+
+# Every interrupt lands on CPU 0 by default: move the bus mailbox IRQ off it,
+# like wisdom-devices does for the other devices it brings up.
+i=$(sed -n 's/^ *\([0-9]*\):.* zrn-wlbt-mbox$/\1/p' /proc/interrupts | head -n 1)
+[ -n "$i" ] && echo 5 >/proc/irq/$i/smp_affinity_list

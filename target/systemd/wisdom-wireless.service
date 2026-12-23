@@ -1,0 +1,14 @@
+[Unit]
+Description=Project Wisdom Wi-Fi and Bluetooth
+# Started by a timer after boot so this slower firmware bring-up does not
+# sit on the critical path to the graphical target. It is ordered after the
+# regular devices because both take the same startup lock.
+After=wisdom-devices.service
+ConditionPathExists=/sys/firmware/devicetree/base/compatible
+ConditionPathExists=/opt/wisdom/bin/wisdom-devices
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=90
+ExecStart=/opt/wisdom/bin/wisdom-devices wireless
