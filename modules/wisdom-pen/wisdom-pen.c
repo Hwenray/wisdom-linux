@@ -34,6 +34,7 @@ struct wisdom_pen {
 	struct gpio_desc *fwe;
 	struct touchscreen_properties prop;
 	unsigned int tool;
+	bool prox;
 };
 
 static int pen_read(struct i2c_client *client, u8 *buf, int len)
@@ -47,14 +48,23 @@ static int pen_read(struct i2c_client *client, u8 *buf, int len)
 
 static void pen_release(struct wisdom_pen *pen)
 {
-	if (!pen->tool)
+	if (!pen->tool && !pen->prox)
 		return;
-	input_report_abs(pen->input, ABS_PRESSURE, 0);
-	input_report_abs(pen->input, ABS_DISTANCE, 0);
-	input_report_key(pen->input, BTN_TOUCH, 0);
+
+	/* Mirror Samsung's forced_release(): drop tip, button and tool. */
+	input_report_abs(pen->input, ABS_X, 0);
+	input_report_abs(pen->input, ABS_Y, 0);
 	input_report_key(pen->input, BTN_STYLUS, 0);
-	input_report_key(pen->input, pen->tool, 0);
+	input_report_key(pen->input, BTN_TOUCH, 0);
+	input_report_abs(pen->input, ABS_PRESSURE, 0);
 	input_sync(pen->input);
+
+	input_report_abs(pen->input, ABS_DISTANCE, 0);
+	input_report_key(pen->input, BTN_TOOL_RUBBER, 0);
+	input_report_key(pen->input, BTN_TOOL_PEN, 0);
+	input_sync(pen->input);
+
+	pen->prox = false;
 	pen->tool = 0;
 }
 
@@ -70,18 +80,29 @@ static irqreturn_t pen_irq(int irq, void *data)
 		return IRQ_HANDLED;
 	}
 
+	/* Bit 7 here marks the touch keys of other models; the pen has to be
+	 * dropped before the softkey is handled, as Samsung's driver does. */
+	if (d[0] & PEN_READY && d[12] & BIT(7)) {
+		pen_release(pen);
+		return IRQ_HANDLED;
+	}
+
 	if (!(d[0] & PEN_READY)) {
 		dev_dbg(&pen->client->dev, "status %14ph\n", d);
 		pen_release(pen);
 		return IRQ_HANDLED;
 	}
 
-	/* Bit 7 here marks the touch keys of other models. */
-	if (d[12] & BIT(7))
-		return IRQ_HANDLED;
-
-	if (!pen->tool)
+	/*
+	 * The first packet after hover-in only selects the tool.  Reporting it
+	 * would create a touch-down at the hover position that differs from
+	 * where the tip later lands, which makes userspaces see a drag.
+	 */
+	if (!pen->prox) {
+		pen->prox = true;
 		pen->tool = d[0] & PEN_ERASER ? BTN_TOOL_RUBBER : BTN_TOOL_PEN;
+		return IRQ_HANDLED;
+	}
 
 	touchscreen_report_pos(pen->input, &pen->prop,
 			       get_unaligned_be16(&d[1]),
