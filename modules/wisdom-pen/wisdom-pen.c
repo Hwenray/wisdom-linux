@@ -34,6 +34,8 @@ struct wisdom_pen {
 	struct gpio_desc *fwe;
 	struct touchscreen_properties prop;
 	unsigned int tool;
+	unsigned int max_x;
+	unsigned int max_y;
 	bool prox;
 };
 
@@ -51,9 +53,12 @@ static void pen_release(struct wisdom_pen *pen)
 	if (!pen->tool && !pen->prox)
 		return;
 
-	/* Mirror Samsung's forced_release(): drop tip, button and tool. */
-	input_report_abs(pen->input, ABS_X, 0);
-	input_report_abs(pen->input, ABS_Y, 0);
+	/*
+	 * Keep the last position: reporting X/Y = 0 here, while the tool is
+	 * still in proximity until the second sync, makes userspace see a
+	 * motion to the top-left corner before the proximity-out.  Samsung's
+	 * hover-out path does not report coordinates either.
+	 */
 	input_report_key(pen->input, BTN_STYLUS, 0);
 	input_report_key(pen->input, BTN_TOUCH, 0);
 	input_report_abs(pen->input, ABS_PRESSURE, 0);
@@ -72,6 +77,7 @@ static irqreturn_t pen_irq(int irq, void *data)
 {
 	struct wisdom_pen *pen = data;
 	u8 d[PEN_COORD_LEN];
+	unsigned int x_raw, y_raw;
 
 	if (pen_read(pen->client, d, sizeof(d))) {
 		/* The line stays low until it is read; do not spin on it. */
@@ -90,6 +96,19 @@ static irqreturn_t pen_irq(int irq, void *data)
 	if (!(d[0] & PEN_READY)) {
 		dev_dbg(&pen->client->dev, "status %14ph\n", d);
 		pen_release(pen);
+		return IRQ_HANDLED;
+	}
+
+	/*
+	 * Drop packets with an out-of-range coordinate before they can move the
+	 * cursor to the opposite edge.  Samsung's driver performs the same check
+	 * (after the axis swap) on every packet it reports.
+	 */
+	x_raw = get_unaligned_be16(&d[1]);
+	y_raw = get_unaligned_be16(&d[3]);
+	if (x_raw > pen->max_x || y_raw > pen->max_y) {
+		dev_dbg_ratelimited(&pen->client->dev,
+				    "bad packet %14ph\n", d);
 		return IRQ_HANDLED;
 	}
 
@@ -174,6 +193,8 @@ static int pen_probe(struct i2c_client *client)
 	input->id.bustype = BUS_I2C;
 	input->id.vendor = 0x056a;
 	input->id.version = get_unaligned_be16(&q[7]);
+	pen->max_x = get_unaligned_be16(&q[1]);
+	pen->max_y = get_unaligned_be16(&q[3]);
 	__set_bit(INPUT_PROP_DIRECT, input->propbit);
 	input_set_capability(input, EV_KEY, BTN_TOUCH);
 	input_set_capability(input, EV_KEY, BTN_STYLUS);
