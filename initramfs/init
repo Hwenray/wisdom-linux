@@ -23,9 +23,12 @@ log "userspace reached on $(uname -r)"
 # Keep the previous boot's log before anything can overwrite it.
 mkdir -p /run/pstore && cp /sys/fs/pstore/* /run/pstore/ 2>/dev/null
 
-# Storage and USB probe asynchronously; give them a moment, do not depend on it.
+# Storage and USB probe asynchronously. mmcblk0 appears before the partition
+# scan finishes, so wait for a partition node, not just the whole disk: the
+# root lookup below needs /dev/mmcblk?p* to exist.
 n=0
-while [ $n -lt 8 ] && { [ -z "$(ls -d /dev/mmcblk* 2>/dev/null)" ] || [ ! -e /dev/ttyGS0 ]; }; do
+while [ $n -lt 15 ]; do
+	ls /dev/mmcblk*p* >/dev/null 2>&1 && [ -e /dev/ttyGS0 ] && break
 	sleep 1; n=$((n + 1))
 done
 wisdom-ro

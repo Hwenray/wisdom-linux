@@ -27,8 +27,15 @@ if [ -z "$dev" ]; then
 			done
 		done
 	}
-	find_root SD 'rootfs|wisdom-root'
-	[ -n "$dev" ] || find_root MMC 'wisdom-root'
+	# The partition scan can finish after the kernel creates mmcblk0: retry
+	# instead of falling through to the diagnostic shell on a race.
+	n=0
+	while [ $n -lt 10 ]; do
+		find_root SD 'rootfs|wisdom-root'
+		[ -n "$dev" ] || find_root MMC 'wisdom-root'
+		[ -n "$dev" ] && break
+		sleep 1; n=$((n + 1))
+	done
 fi
 [ -n "$dev" ] || no "no partition with a system"
 mkdir -p /newroot
