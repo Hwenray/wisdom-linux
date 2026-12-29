@@ -87,7 +87,9 @@ struct s2mu004_charger {
 	u32 pd_ma;
 	bool pd_done;
 	bool pd_attached;
+	u8 pd_hr_tries;
 	unsigned long pd_attach_jiffies;
+	unsigned long pd_hr_jiffies;
 	unsigned long pd_last_src;
 };
 
@@ -346,6 +348,14 @@ static int s2mu004_hw_init(struct s2mu004_charger *c)
 #define CCIC_REG_MSG_HDR_L	0x91
 #define CCIC_REG_MSG_HDR_H	0x92
 #define CCIC_REG_MSG_OBJ0	0x93
+#define CCIC_REG_PLUG_CTRL_MSG	0x19
+#define CCIC_MSG_DATA_ROLE_MASK	0x20
+#define CCIC_REG_ETC		0xf7
+#define CCIC_ETC_SOFT_RESET	0x02
+#define CCIC_MSG_SEND_OP_MODE	0x02
+#define CCIC_MSG_SEND_SEND_EN	0x01
+#define CCIC_MSG_SEND_SOP_HARD_RESET	(0x5 << 2)
+#define CCIC_PD_HARD_RESET_TRIES	3
 #define CCIC_REG_INT_STATUS0	0xe0
 #define CCIC_REG_INT_STATUS1	0xe1
 #define CCIC_REG_INT_STATUS2	0xe2
@@ -578,14 +588,19 @@ static int s2mu004_ccic_pd(struct s2mu004_charger *c)
 			changed = 1;
 		}
 	}
-	if (st1 & CCIC_REJECT)
+	if (st1 & CCIC_REJECT) {
 		dev_info(c->dev, "PD Request rejected\n");
+		c->pd_ma = 0;
+	}
 
 	/* PS_RDY means the source accepted our Request; use its current. */
 	if ((st1 & CCIC_PSRDY) && c->pd_ma && !c->pd_done) {
 		c->pd_done = true;
 		c->usb_type = POWER_SUPPLY_USB_TYPE_C;
 		s2mu004_set_input_limit(c, c->pd_ma);
+		/* PD attach can drop CTRL9 back to the cool-charging current;
+		 * re-apply the requested fast-charge current as well. */
+		s2mu004_set_fast_charge(c, c->fast_ua / 1000);
 		dev_info(c->dev, "PD PS_RDY, input limit %u mA\n", c->pd_ma);
 		return 1;
 	}
@@ -651,6 +666,34 @@ static int s2mu004_ccic_pd(struct s2mu004_charger *c)
 }
 
 /*
+ * A PD source that was already connected at boot has finished its
+ * Source_Capabilities retries long before this module is loaded, so the sink
+ * has to restart the contract itself.  A Hard Reset sent as the sink makes
+ * the source re-advertise its capabilities, which the normal handshake in
+ * s2mu004_ccic_pd() then answers.  Sequence matches the vendor hard_reset().
+ */
+static void s2mu004_ccic_send_hard_reset(struct s2mu004_charger *c)
+{
+	u8 v = CCIC_MSG_SEND_OP_MODE | CCIC_MSG_SEND_SOP_HARD_RESET;
+	u8 plug = 0;
+
+	s2mu004_ccic_write_reg(c, CCIC_REG_MSG_SEND, v);
+	udelay(5);
+	s2mu004_ccic_write_reg(c, CCIC_REG_MSG_SEND, v | CCIC_MSG_SEND_SEND_EN);
+	udelay(1);
+	s2mu004_ccic_write_reg(c, CCIC_REG_MSG_SEND, CCIC_MSG_SEND_OP_MODE);
+	udelay(1);
+	s2mu004_ccic_write_reg(c, CCIC_REG_MSG_SEND, 0);
+	/* Protocol engine reset; make sure the data role is still UFP. */
+	s2mu004_ccic_write_reg(c, CCIC_REG_ETC, CCIC_ETC_SOFT_RESET);
+	s2mu004_ccic_write_reg(c, CCIC_REG_ETC, 0);
+	if (!s2mu004_ccic_read_reg(c, CCIC_REG_PLUG_CTRL_MSG, &plug)) {
+		plug &= ~CCIC_MSG_DATA_ROLE_MASK;
+		s2mu004_ccic_write_reg(c, CCIC_REG_PLUG_CTRL_MSG, plug);
+	}
+}
+
+/*
  * PD needs a fast poll: the source only waits tSenderResponse (~25 ms) for
  * our Request after it sends Source_Capabilities, then it retries and
  * finally hard-resets.  The 2 s charger poll is far too slow for that, so
@@ -688,9 +731,29 @@ static void s2mu004_pd_work(struct work_struct *work)
 			c->pd_attached = true;
 			c->pd_attach_jiffies = jiffies;
 			c->pd_last_src = jiffies - msecs_to_jiffies(1000);
+			c->pd_hr_tries = 0;
+			c->pd_hr_jiffies = 0;
 		}
 		if (s2mu004_ccic_pd(c) > 0)
 			changed = true;
+
+		/*
+		 * Attached at boot with no fresh Source_Capabilities: kick the
+		 * source with a sink Hard Reset and let it advertise again.
+		 */
+		if (!c->pd_done && !c->pd_ma &&
+		    c->pd_hr_tries < CCIC_PD_HARD_RESET_TRIES &&
+		    time_after(jiffies,
+			       c->pd_attach_jiffies + msecs_to_jiffies(2000)) &&
+		    time_after(jiffies,
+			       c->pd_hr_jiffies + msecs_to_jiffies(1500))) {
+			c->pd_hr_tries++;
+			c->pd_hr_jiffies = jiffies;
+			s2mu004_ccic_send_hard_reset(c);
+			dev_info(c->dev,
+				 "PD sink attached without contract, sent Hard Reset (%u/%u)\n",
+				 c->pd_hr_tries, CCIC_PD_HARD_RESET_TRIES);
+		}
 		delay = c->pd_done ? 200 : 10;
 
 		/* A non-PD source still advertises its current through Rp.
@@ -713,6 +776,7 @@ static void s2mu004_pd_work(struct work_struct *work)
 	} else if (c->pd_attached) {
 		c->pd_attached = false;
 		c->pd_last_src = 0;
+		c->pd_hr_tries = 0;
 		if (c->pd_done || c->pd_ma) {
 			c->pd_done = false;
 			c->pd_ma = 0;
