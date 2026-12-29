@@ -1,4 +1,4 @@
-From e7661419dd7cbec059f0c608661bd785693d45fa Mon Sep 17 00:00:00 2001
+From d4848382d4e11e95a7644bdc1d7806db7d3e9965 Mon Sep 17 00:00:00 2001
 From: Hwenray <hwenray@outlook.com>
 Date: Mon, 28 Dec 2026 17:44:02 +0800
 Subject: [PATCH] media: s5p-mfc: add support for MFC v11
@@ -45,10 +45,10 @@ streams (with and without B-frames) bit-identically, without kernel errors.
  .../platform/samsung/s5p-mfc/s5p_mfc_cmd_v6.c      |   6 +
  .../platform/samsung/s5p-mfc/s5p_mfc_common.h      |  16 ++-
  .../media/platform/samsung/s5p-mfc/s5p_mfc_ctrl.c  |  37 +++++
- .../media/platform/samsung/s5p-mfc/s5p_mfc_dec.c   |  32 ++++-
+ .../media/platform/samsung/s5p-mfc/s5p_mfc_dec.c   |  34 ++++-
  .../media/platform/samsung/s5p-mfc/s5p_mfc_opr.h   |   2 +
- .../platform/samsung/s5p-mfc/s5p_mfc_opr_v6.c      |  81 ++++++++++-
- 9 files changed, 378 insertions(+), 32 deletions(-)
+ .../platform/samsung/s5p-mfc/s5p_mfc_opr_v6.c      |  84 ++++++++++-
+ 9 files changed, 383 insertions(+), 32 deletions(-)
 
 diff --git a/Documentation/devicetree/bindings/media/samsung,s5p-mfc.yaml b/Documentation/devicetree/bindings/media/samsung,s5p-mfc.yaml
 index b46cc7807..a0890edb5 100644
@@ -580,7 +580,7 @@ index 625d77b2b..42abb8140 100644
  		mfc_write(dev, 0x3ff, S5P_FIMV_SW_RESET);
  	}
 diff --git a/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_dec.c b/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_dec.c
-index afd28beab..1ce2930ff 100644
+index afd28beab..324cdecda 100644
 --- a/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_dec.c
 +++ b/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_dec.c
 @@ -176,6 +176,15 @@ static const struct s5p_mfc_fmt formats[] = {
@@ -652,6 +652,15 @@ index afd28beab..1ce2930ff 100644
  		pix_mp->plane_fmt[0].bytesperline = 0;
  		ctx->state = MFCINST_INIT;
  		ret = 0;
+@@ -1106,6 +1132,8 @@ static void s5p_mfc_stop_streaming(struct vb2_queue *q)
+ 		ctx->dst_queue_cnt = 0;
+ 		ctx->dpb_flush_flag = 1;
+ 		ctx->dec_dst_flag = 0;
++		ctx->dynamic_set = 0;
++		ctx->dynamic_used = 0;
+ 		if (IS_MFCV6_PLUS(dev) && (ctx->state == MFCINST_RUNNING)) {
+ 			ctx->state = MFCINST_FLUSH;
+ 			set_work_bit_irqsave(ctx);
 diff --git a/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_opr.h b/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_opr.h
 index 7c5e851c8..0d1504a5e 100644
 --- a/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_opr.h
@@ -673,7 +682,7 @@ index 7c5e851c8..0d1504a5e 100644
  	void __iomem *d_static_buffer_size; /* v10 and v12 */
  
 diff --git a/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_opr_v6.c b/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_opr_v6.c
-index 98f8292b3..2cfd72c4b 100644
+index 98f8292b3..2825c1111 100644
 --- a/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_opr_v6.c
 +++ b/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_opr_v6.c
 @@ -521,7 +521,7 @@ static void s5p_mfc_dec_calc_dpb_size_v6(struct s5p_mfc_ctx *ctx)
@@ -698,7 +707,7 @@ index 98f8292b3..2cfd72c4b 100644
  	writel(start_num_byte, mfc_regs->d_cpb_buffer_offset);
  
  	mfc_debug_leave();
-@@ -697,6 +701,12 @@ static int s5p_mfc_set_dec_frame_buffer_v6(struct s5p_mfc_ctx *ctx)
+@@ -697,6 +701,15 @@ static int s5p_mfc_set_dec_frame_buffer_v6(struct s5p_mfc_ctx *ctx)
  		buf_size1 -= DEC_VP9_STATIC_BUFFER_SIZE;
  	}
  
@@ -707,11 +716,14 @@ index 98f8292b3..2cfd72c4b 100644
 +		u32 opt = readl(mfc_regs->d_init_buffer_options);
 +		writel(opt | S5P_FIMV_D_INIT_BUF_OPT_DYNAMIC_DPB_SET_V11,
 +		       mfc_regs->d_init_buffer_options);
++		/* Fresh INIT_BUFS: no old DPB slot is referenced or assigned */
++		ctx->dynamic_set = 0;
++		ctx->dynamic_used = 0;
 +	}
  	mfc_debug(2, "Buf1: %zx, buf_size1: %d (frames %d)\n",
  			buf_addr1, buf_size1, ctx->total_dpb_count);
  	if (buf_size1 < 0) {
-@@ -1771,6 +1781,15 @@ static int s5p_mfc_init_decode_v6(struct s5p_mfc_ctx *ctx)
+@@ -1771,6 +1784,15 @@ static int s5p_mfc_init_decode_v6(struct s5p_mfc_ctx *ctx)
  		writel(ctx->display_delay, mfc_regs->d_display_delay);
  	}
  
@@ -727,7 +739,7 @@ index 98f8292b3..2cfd72c4b 100644
  	if (IS_MFCV7_PLUS(dev) || IS_MFCV6_V2(dev)) {
  		writel(reg, mfc_regs->d_dec_options);
  		reg = 0;
-@@ -1802,8 +1821,11 @@ static int s5p_mfc_init_decode_v6(struct s5p_mfc_ctx *ctx)
+@@ -1802,8 +1824,11 @@ static int s5p_mfc_init_decode_v6(struct s5p_mfc_ctx *ctx)
  		writel(0x0, mfc_regs->pixel_format);
  
  
@@ -741,7 +753,7 @@ index 98f8292b3..2cfd72c4b 100644
  
  	writel(ctx->inst_no, mfc_regs->instance_id);
  	s5p_mfc_hw_call(dev->mfc_cmds, cmd_host2risc, dev,
-@@ -1833,7 +1855,40 @@ static int s5p_mfc_decode_one_frame_v6(struct s5p_mfc_ctx *ctx,
+@@ -1833,7 +1858,40 @@ static int s5p_mfc_decode_one_frame_v6(struct s5p_mfc_ctx *ctx,
  	struct s5p_mfc_dev *dev = ctx->dev;
  	const struct s5p_mfc_regs *mfc_regs = dev->mfc_regs;
  
@@ -783,7 +795,7 @@ index 98f8292b3..2cfd72c4b 100644
  	writel(ctx->slice_interface & 0x1, mfc_regs->d_slice_if_enable);
  
  	writel(ctx->inst_no, mfc_regs->instance_id);
-@@ -2325,7 +2380,11 @@ static int s5p_mfc_get_int_err_v6(struct s5p_mfc_dev *dev)
+@@ -2325,7 +2383,11 @@ static int s5p_mfc_get_int_err_v6(struct s5p_mfc_dev *dev)
  
  static int s5p_mfc_err_dec_v6(unsigned int err)
  {
@@ -796,7 +808,7 @@ index 98f8292b3..2cfd72c4b 100644
  }
  
  static int s5p_mfc_get_img_width_v6(struct s5p_mfc_dev *dev)
-@@ -2617,6 +2676,16 @@ const struct s5p_mfc_regs *s5p_mfc_init_regs_v6_plus(struct s5p_mfc_dev *dev)
+@@ -2617,6 +2679,16 @@ const struct s5p_mfc_regs *s5p_mfc_init_regs_v6_plus(struct s5p_mfc_dev *dev)
  	R(d_display_crop_info1, S5P_FIMV_D_DISPLAY_CROP_INFO1_V8);
  	R(d_display_crop_info2, S5P_FIMV_D_DISPLAY_CROP_INFO2_V8);
  	R(d_min_scratch_buffer_size, S5P_FIMV_D_MIN_SCRATCH_BUFFER_SIZE_V8);
