@@ -11,6 +11,8 @@
 #include <linux/mod_devicetable.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/property.h>
+#include <linux/regulator/consumer.h>
 
 #define VEML3328_CONF		0x00
 #define VEML3328_CLEAR		0x04
@@ -134,6 +136,13 @@ static int veml3328_probe(struct i2c_client *client)
 	ret = devm_mutex_init(dev, &sensor->lock);
 	if (ret)
 		return ret;
+
+	/* Older overlays assume the bootloader has enabled the rail. */
+	if (device_property_present(dev, "vdd-supply")) {
+		ret = devm_regulator_get_enable(dev, "vdd");
+		if (ret)
+			return dev_err_probe(dev, ret, "cannot enable VDD\n");
+	}
 
 	ret = i2c_smbus_read_word_data(client, VEML3328_ID);
 	if (ret < 0)

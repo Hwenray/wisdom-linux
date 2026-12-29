@@ -6,6 +6,19 @@
 #include <dt-bindings/gpio/gpio.h>
 
 &{/} {
+	/* P200 VDD_SENSOR_3P0. Samsung keeps this shared rail on. */
+	sensor_3p0: regulator-sensor-3p0 {
+		compatible = "regulator-fixed";
+		regulator-name = "vdd_sensor_3p0";
+		regulator-min-microvolt = <3000000>;
+		regulator-max-microvolt = <3000000>;
+		gpio = <&gpg3 1 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		regulator-boot-on;
+		regulator-always-on;
+		startup-delay-us = <100000>;
+	};
+
 	i2c-light {
 		compatible = "i2c-gpio";
 		sda-gpios = <&gpg1 4 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
@@ -17,6 +30,7 @@
 		light-sensor@10 {
 			compatible = "vishay,veml3328";
 			reg = <0x10>;
+			vdd-supply = <&sensor_3p0>;
 		};
 	};
 };
