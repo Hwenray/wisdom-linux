@@ -1,4 +1,4 @@
-From 5e9f8359ffcc81af69da8d1afa4d8a8ee1717d7e Mon Sep 17 00:00:00 2001
+From e7661419dd7cbec059f0c608661bd785693d45fa Mon Sep 17 00:00:00 2001
 From: Hwenray <hwenray@outlook.com>
 Date: Mon, 28 Dec 2026 17:44:02 +0800
 Subject: [PATCH] media: s5p-mfc: add support for MFC v11
@@ -22,22 +22,33 @@ requested after probe can land in a free CMA hole below mem_base.  Keep all
 CMA holes below mem_base busy with never-used allocations so stream, DPB
 and MV buffers always stay above the firmware base.
 
-The first bring-up is decode-only and exposes H.264 8-bit NV12M/NV21M;
-HEVC, MVC and encoding stay disabled.  Tested on SM-P200: ffmpeg
-h264_v4l2m2m decodes a 90-frame 640x360 stream bit-identically to software.
+Decode support covers H.264 and HEVC 8-bit Main to NV12M/NV21M. HEVC follows
+the vendor v11.2 DPB/MV setup: D_DEC_OPTIONS conceal/parallel/realloc/
+special-parsing bits, D_FORCE_PIXEL_VAL, SEI recovery parsing, a 256-byte
+aligned scratch buffer, D_DEC_TIMEOUT_VALUE and warning codes 150..222 are
+not treated as fatal.  The dynamic DPB protocol is implemented as in the
+vendor driver (D_INIT_BUF_OPT_DYNAMIC_DPB_SET, dynamic/available/used DPB
+flags, per-frame slot assignment and DPB address rewrite, and
+D_NAL_START_OPT_DPB_ADDRESS_CHANGE).  For HEVC the source buffer holding
+VPS/SPS/PPS is kept after SEQ_HEADER when bytes remain, instead of being
+dropped, so the first IDR frame is decoded and later frames have a sync
+point.  Encoding, HEVC 10-bit and IOMMU (MFCMSCL SysMMU) remain disabled.
 
-Signed-off-by: Hwenray <hwenray@outlook.com>
+Tested on SM-P200: ffmpeg h264_v4l2m2m decodes 640x360 and 1920x1080 H.264
+streams bit-identically to software; hevc_v4l2m2m decodes 640x360 8-bit Main
+streams (with and without B-frames) bit-identically, without kernel errors.
+
 ---
- .../bindings/media/samsung,s5p-mfc.yaml       |   1 +
- .../platform/samsung/s5p-mfc/regs-mfc-v11.h   |  47 ++++++
- .../media/platform/samsung/s5p-mfc/s5p_mfc.c  | 146 +++++++++++++++---
- .../platform/samsung/s5p-mfc/s5p_mfc_cmd_v6.c |   6 +
- .../platform/samsung/s5p-mfc/s5p_mfc_common.h |  14 +-
- .../platform/samsung/s5p-mfc/s5p_mfc_ctrl.c   |  37 +++++
- .../platform/samsung/s5p-mfc/s5p_mfc_dec.c    |  31 +++-
- .../platform/samsung/s5p-mfc/s5p_mfc_opr_v6.c |   8 +-
- 8 files changed, 263 insertions(+), 27 deletions(-)
- create mode 100644 drivers/media/platform/samsung/s5p-mfc/regs-mfc-v11.h
+ .../devicetree/bindings/media/samsung,s5p-mfc.yaml |   1 +
+ .../media/platform/samsung/s5p-mfc/regs-mfc-v11.h  |  75 ++++++++++
+ drivers/media/platform/samsung/s5p-mfc/s5p_mfc.c   | 160 ++++++++++++++++++---
+ .../platform/samsung/s5p-mfc/s5p_mfc_cmd_v6.c      |   6 +
+ .../platform/samsung/s5p-mfc/s5p_mfc_common.h      |  16 ++-
+ .../media/platform/samsung/s5p-mfc/s5p_mfc_ctrl.c  |  37 +++++
+ .../media/platform/samsung/s5p-mfc/s5p_mfc_dec.c   |  32 ++++-
+ .../media/platform/samsung/s5p-mfc/s5p_mfc_opr.h   |   2 +
+ .../platform/samsung/s5p-mfc/s5p_mfc_opr_v6.c      |  81 ++++++++++-
+ 9 files changed, 378 insertions(+), 32 deletions(-)
 
 diff --git a/Documentation/devicetree/bindings/media/samsung,s5p-mfc.yaml b/Documentation/devicetree/bindings/media/samsung,s5p-mfc.yaml
 index b46cc7807..a0890edb5 100644
@@ -53,10 +64,10 @@ index b46cc7807..a0890edb5 100644
            - enum:
 diff --git a/drivers/media/platform/samsung/s5p-mfc/regs-mfc-v11.h b/drivers/media/platform/samsung/s5p-mfc/regs-mfc-v11.h
 new file mode 100644
-index 000000000..0ce5bcb06
+index 000000000..462254a1d
 --- /dev/null
 +++ b/drivers/media/platform/samsung/s5p-mfc/regs-mfc-v11.h
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,75 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +/*
 + * Register definition file for Samsung MFC V11 interface (FIMV) driver
@@ -103,12 +114,74 @@ index 000000000..0ce5bcb06
 +#define MFC_VERSION_V11		0xB0
 +#define MFC_NUM_PORTS_V11	1
 +
++/* MFCv11.2 decoder registers (vendor layout) */
++#define S5P_FIMV_D_FORCE_PIXEL_VAL_V11			0xF0C8
++#define S5P_FIMV_D_DEC_TIMEOUT_VALUE_V11		0xF03C
++#define S5P_FIMV_D_MIN_THIRD_PLANE_DPB_SIZE_V11		0xF0FC
++#define S5P_FIMV_D_NAL_START_OPTIONS_V11		0xF5AC
++#define S5P_FIMV_D_AVAILABLE_DPB_FLAG_UPPER_V11		0xF5B8
++#define S5P_FIMV_D_DYNAMIC_DPB_FLAG_UPPER_V11		0xF5D4
++#define S5P_FIMV_D_DYNAMIC_DPB_FLAG_LOWER_V11		0xF5D8
++#define S5P_FIMV_D_USED_DPB_FLAG_LOWER_V11		0xF724
++
++/* S5P_FIMV_D_DEC_OPTIONS bits used by the vendor v11.2 decoder */
++#define S5P_FIMV_D_OPT_CONCEAL_CONTROL_V11		(0x1 << 8)
++#define S5P_FIMV_D_OPT_PARALLEL_PROCESSING_V11		(0x2 << 11)
++#define S5P_FIMV_D_OPT_REALLOC_CONTROL_V11		(0x1 << 13)
++#define S5P_FIMV_D_OPT_SPECIAL_PARSING_V11		(0x1 << 15)
++#define S5P_FIMV_D_OPT_SEI_RECOVERY_PARSING_V11		(0x1 << 2)
++#define MFC_CONCEAL_COLOR_V11				0x8020000
++
++/* S5P_FIMV_D_INIT_BUFFER_OPTIONS bits */
++#define S5P_FIMV_D_INIT_BUF_OPT_DYNAMIC_DPB_SET_V11	(0x1 << 3)
++
++/* S5P_FIMV_D_NAL_START_OPTIONS bits */
++#define S5P_FIMV_D_NAL_START_OPT_DPB_ADDRESS_CHANGE_V11	0x1
++#define S5P_FIMV_D_DISP_STATUS_NEED_DPB_CHANGE_V11	(0x1 << 9)
++
++/* Vendor decoder watchdog value (0xF03C), ~299ms..2.25s depending on clock */
++#define MFC_DEC_TIMEOUT_VALUE_V11			200000000
++
 +#endif /* _REGS_MFC_V11_H */
 diff --git a/drivers/media/platform/samsung/s5p-mfc/s5p_mfc.c b/drivers/media/platform/samsung/s5p-mfc/s5p_mfc.c
-index 510b1dd8c..a0e20d086 100644
+index 510b1dd8c..9836c7750 100644
 --- a/drivers/media/platform/samsung/s5p-mfc/s5p_mfc.c
 +++ b/drivers/media/platform/samsung/s5p-mfc/s5p_mfc.c
-@@ -1215,6 +1215,67 @@ static void s5p_mfc_unconfigure_2port_memory(struct s5p_mfc_dev *mfc_dev)
+@@ -385,6 +385,15 @@ static void s5p_mfc_handle_frame(struct s5p_mfc_ctx *ctx,
+ 				& S5P_FIMV_DEC_STATUS_RESOLUTION_MASK)
+ 				>> S5P_FIMV_DEC_STATUS_RESOLUTION_SHIFT;
+ 	mfc_debug(2, "Frame Status: %x\n", dst_frame_status);
++	if (IS_MFCV11(dev) && ctx->codec_mode == S5P_FIMV_CODEC_HEVC_DEC) {
++		unsigned int now_used = readl(dev->mfc_regs->d_used_dpb_flag_lower);
++		if (dst_frame_status == S5P_FIMV_DEC_STATUS_DECODING_DISPLAY ||
++		    dst_frame_status == S5P_FIMV_DEC_STATUS_DECODING_ONLY) {
++			if (!(ctx->dynamic_set & now_used))
++				now_used |= ctx->dynamic_set;
++		}
++		ctx->dynamic_used = now_used;
++	}
+ 	if (ctx->state == MFCINST_RES_CHANGE_INIT)
+ 		ctx->state = MFCINST_RES_CHANGE_FLUSH;
+ 	if (res_change == S5P_FIMV_RES_INCREASE ||
+@@ -540,13 +549,16 @@ static void s5p_mfc_handle_seq_done(struct s5p_mfc_ctx *ctx,
+ 		if (FW_HAS_E_MIN_SCRATCH_BUF(dev))
+ 			ctx->scratch_buf_size = s5p_mfc_hw_call(dev->mfc_ops,
+ 						get_min_scratch_buf_size, dev);
++		if (IS_MFCV11(dev))
++			ctx->scratch_buf_size = ALIGN(ctx->scratch_buf_size, 256);
+ 		if (ctx->img_width == 0 || ctx->img_height == 0)
+ 			ctx->state = MFCINST_ERROR;
+ 		else
+ 			ctx->state = MFCINST_HEAD_PARSED;
+ 
+ 		if ((ctx->codec_mode == S5P_MFC_CODEC_H264_DEC ||
+-			ctx->codec_mode == S5P_MFC_CODEC_H264_MVC_DEC) &&
++			ctx->codec_mode == S5P_MFC_CODEC_H264_MVC_DEC ||
++			ctx->codec_mode == S5P_MFC_CODEC_HEVC_DEC) &&
+ 				!list_empty(&ctx->src_queue)) {
+ 			struct s5p_mfc_buf *src_buf;
+ 
+@@ -1215,6 +1227,67 @@ static void s5p_mfc_unconfigure_2port_memory(struct s5p_mfc_dev *mfc_dev)
  	vb2_dma_contig_clear_max_seg_size(mfc_dev->mem_dev[BANK_R_CTX]);
  }
  
@@ -176,7 +249,7 @@ index 510b1dd8c..a0e20d086 100644
  static int s5p_mfc_configure_common_memory(struct s5p_mfc_dev *mfc_dev)
  {
  	struct device *dev = &mfc_dev->plat_dev->dev;
-@@ -1254,6 +1315,17 @@ static int s5p_mfc_configure_common_memory(struct s5p_mfc_dev *mfc_dev)
+@@ -1254,6 +1327,17 @@ static int s5p_mfc_configure_common_memory(struct s5p_mfc_dev *mfc_dev)
  		mfc_dev->dma_base[BANK_R_CTX] += offset;
  	}
  
@@ -194,7 +267,7 @@ index 510b1dd8c..a0e20d086 100644
  	/* Firmware allocation cannot fail in this case */
  	s5p_mfc_alloc_firmware(mfc_dev);
  
-@@ -1270,6 +1342,7 @@ static void s5p_mfc_unconfigure_common_memory(struct s5p_mfc_dev *mfc_dev)
+@@ -1270,6 +1354,7 @@ static void s5p_mfc_unconfigure_common_memory(struct s5p_mfc_dev *mfc_dev)
  {
  	struct device *dev = &mfc_dev->plat_dev->dev;
  
@@ -202,7 +275,7 @@ index 510b1dd8c..a0e20d086 100644
  	dma_free_coherent(dev, mfc_dev->mem_size, mfc_dev->mem_virt,
  			  mfc_dev->mem_base);
  	bitmap_free(mfc_dev->mem_bitmap);
-@@ -1318,6 +1391,7 @@ static int s5p_mfc_probe(struct platform_device *pdev)
+@@ -1318,6 +1403,7 @@ static int s5p_mfc_probe(struct platform_device *pdev)
  	}
  
  	dev->variant = of_device_get_match_data(&pdev->dev);
@@ -210,7 +283,7 @@ index 510b1dd8c..a0e20d086 100644
  	if (!dev->variant) {
  		dev_err(&pdev->dev, "Failed to get device MFC hardware variant information\n");
  		return -ENOENT;
-@@ -1327,17 +1401,6 @@ static int s5p_mfc_probe(struct platform_device *pdev)
+@@ -1327,17 +1413,6 @@ static int s5p_mfc_probe(struct platform_device *pdev)
  	if (IS_ERR(dev->regs_base))
  		return PTR_ERR(dev->regs_base);
  
@@ -228,7 +301,7 @@ index 510b1dd8c..a0e20d086 100644
  	ret = s5p_mfc_configure_dma_memory(dev);
  	if (ret < 0) {
  		dev_err(&pdev->dev, "failed to configure DMA memory\n");
-@@ -1410,6 +1473,18 @@ static int s5p_mfc_probe(struct platform_device *pdev)
+@@ -1410,6 +1485,18 @@ static int s5p_mfc_probe(struct platform_device *pdev)
  	s5p_mfc_init_hw_cmds(dev);
  	s5p_mfc_init_regs(dev);
  
@@ -247,7 +320,7 @@ index 510b1dd8c..a0e20d086 100644
  	/* Register decoder and encoder */
  	ret = video_register_device(dev->vfd_dec, VFL_TYPE_VIDEO, 0);
  	if (ret) {
-@@ -1419,13 +1494,19 @@ static int s5p_mfc_probe(struct platform_device *pdev)
+@@ -1419,13 +1506,19 @@ static int s5p_mfc_probe(struct platform_device *pdev)
  	v4l2_info(&dev->v4l2_dev,
  		  "decoder registered as /dev/video%d\n", dev->vfd_dec->num);
  
@@ -273,7 +346,7 @@ index 510b1dd8c..a0e20d086 100644
  
  	pr_debug("%s--\n", __func__);
  	return 0;
-@@ -1435,7 +1516,8 @@ static int s5p_mfc_probe(struct platform_device *pdev)
+@@ -1435,7 +1528,8 @@ static int s5p_mfc_probe(struct platform_device *pdev)
  	video_unregister_device(dev->vfd_dec);
  	dev->vfd_dec = NULL;
  err_dec_reg:
@@ -283,7 +356,7 @@ index 510b1dd8c..a0e20d086 100644
  err_enc_alloc:
  	video_device_release(dev->vfd_dec);
  err_dec_alloc:
-@@ -1680,6 +1762,31 @@ static const struct s5p_mfc_variant mfc_drvdata_v10 = {
+@@ -1680,6 +1774,31 @@ static const struct s5p_mfc_variant mfc_drvdata_v10 = {
  	.fw_name[0]     = "s5p-mfc-v10.fw",
  };
  
@@ -315,7 +388,7 @@ index 510b1dd8c..a0e20d086 100644
  static struct s5p_mfc_buf_size_v6 mfc_buf_size_v12 = {
  	.dev_ctx        = MFC_CTX_BUF_SIZE_V12,
  	.h264_dec_ctx   = MFC_H264_DEC_CTX_BUF_SIZE_V12,
-@@ -1727,6 +1834,9 @@ static const struct of_device_id exynos_mfc_match[] = {
+@@ -1727,6 +1846,9 @@ static const struct of_device_id exynos_mfc_match[] = {
  	}, {
  		.compatible = "samsung,mfc-v10",
  		.data = &mfc_drvdata_v10,
@@ -343,7 +416,7 @@ index f7c682fca..93e583253 100644
  	mfc_write(dev, cmd, S5P_FIMV_HOST2RISC_CMD_V6);
  	mfc_write(dev, 0x1, S5P_FIMV_HOST2RISC_INT_V6);
 diff --git a/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_common.h b/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_common.h
-index 58dc17680..399311838 100644
+index 58dc17680..ee7d2c957 100644
 --- a/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_common.h
 +++ b/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_common.h
 @@ -20,6 +20,7 @@
@@ -370,7 +443,16 @@ index 58dc17680..399311838 100644
  	bool fw_get_done;
  	bool risc_on; /* indicates if RISC is on or off */
  };
-@@ -789,6 +792,7 @@ void s5p_mfc_cleanup_queue(struct list_head *lh, struct vb2_queue *vq);
+@@ -684,6 +687,8 @@ struct s5p_mfc_ctx {
+ 
+ 	unsigned int sequence;
+ 	unsigned long dec_dst_flag;
++	unsigned int dynamic_set;
++	unsigned int dynamic_used;
+ 	size_t dec_src_buf_size;
+ 
+ 	/* Control values */
+@@ -789,6 +794,7 @@ void s5p_mfc_cleanup_queue(struct list_head *lh, struct vb2_queue *vq);
  #define IS_MFCV7_PLUS(dev)	((dev)->variant->version >= 0x70)
  #define IS_MFCV8_PLUS(dev)	((dev)->variant->version >= 0x80)
  #define IS_MFCV10_PLUS(dev)	((dev)->variant->version >= 0xA0)
@@ -378,7 +460,7 @@ index 58dc17680..399311838 100644
  #define IS_MFCV12(dev)		((dev)->variant->version >= 0xC0)
  #define FW_HAS_E_MIN_SCRATCH_BUF(dev) (IS_MFCV10_PLUS(dev))
  
-@@ -797,15 +801,17 @@ void s5p_mfc_cleanup_queue(struct list_head *lh, struct vb2_queue *vq);
+@@ -797,15 +803,17 @@ void s5p_mfc_cleanup_queue(struct list_head *lh, struct vb2_queue *vq);
  #define MFC_V7_BIT	BIT(2)
  #define MFC_V8_BIT	BIT(3)
  #define MFC_V10_BIT	BIT(5)
@@ -498,25 +580,26 @@ index 625d77b2b..42abb8140 100644
  		mfc_write(dev, 0x3ff, S5P_FIMV_SW_RESET);
  	}
 diff --git a/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_dec.c b/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_dec.c
-index afd28beab..ddfe14032 100644
+index afd28beab..1ce2930ff 100644
 --- a/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_dec.c
 +++ b/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_dec.c
-@@ -176,6 +176,14 @@ static const struct s5p_mfc_fmt formats[] = {
+@@ -176,6 +176,15 @@ static const struct s5p_mfc_fmt formats[] = {
  
  #define NUM_FORMATS ARRAY_SIZE(formats)
  
-+/* First MFC v11 bring-up: H.264 8-bit decode to NV12M/NV21M only. */
++/* MFC v11 bring-up: H.264/HEVC 8-bit decode to NV12M/NV21M. */
 +static bool s5p_mfc_v11_fmt_supported(u32 fourcc, unsigned int type)
 +{
 +	if (type == MFC_FMT_DEC)
-+		return fourcc == V4L2_PIX_FMT_H264;
++		return fourcc == V4L2_PIX_FMT_H264 ||
++		       fourcc == V4L2_PIX_FMT_HEVC;
 +	return fourcc == V4L2_PIX_FMT_NV12M || fourcc == V4L2_PIX_FMT_NV21M;
 +}
 +
  /* Find selected format description */
  static const struct s5p_mfc_fmt *find_format(struct v4l2_format *f, unsigned int t)
  {
-@@ -319,6 +327,10 @@ static int vidioc_enum_fmt(struct file *file, struct v4l2_fmtdesc *f,
+@@ -319,6 +328,10 @@ static int vidioc_enum_fmt(struct file *file, struct v4l2_fmtdesc *f,
  			continue;
  		else if ((dev->variant->version_bit & formats[i].versions) == 0)
  			continue;
@@ -527,7 +610,7 @@ index afd28beab..ddfe14032 100644
  
  		if (j == f->index)
  			break;
-@@ -423,6 +435,11 @@ static int vidioc_try_fmt(struct file *file, void *priv, struct v4l2_format *f)
+@@ -423,6 +436,11 @@ static int vidioc_try_fmt(struct file *file, void *priv, struct v4l2_format *f)
  			mfc_err("Unsupported format by this MFC version.\n");
  			return -EINVAL;
  		}
@@ -539,7 +622,7 @@ index afd28beab..ddfe14032 100644
  	} else if (f->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE) {
  		fmt = find_format(f, MFC_FMT_RAW);
  		if (!fmt) {
-@@ -433,6 +450,11 @@ static int vidioc_try_fmt(struct file *file, void *priv, struct v4l2_format *f)
+@@ -433,6 +451,11 @@ static int vidioc_try_fmt(struct file *file, void *priv, struct v4l2_format *f)
  			mfc_err("Unsupported format by this MFC version.\n");
  			return -EINVAL;
  		}
@@ -551,7 +634,7 @@ index afd28beab..ddfe14032 100644
  	}
  
  	return 0;
-@@ -471,11 +493,14 @@ static int vidioc_s_fmt(struct file *file, void *priv, struct v4l2_format *f)
+@@ -471,11 +494,14 @@ static int vidioc_s_fmt(struct file *file, void *priv, struct v4l2_format *f)
  		pix_mp->width = 0;
  		if (pix_mp->plane_fmt[0].sizeimage == 0)
  			pix_mp->plane_fmt[0].sizeimage = ctx->dec_src_buf_size =
@@ -569,8 +652,28 @@ index afd28beab..ddfe14032 100644
  		pix_mp->plane_fmt[0].bytesperline = 0;
  		ctx->state = MFCINST_INIT;
  		ret = 0;
+diff --git a/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_opr.h b/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_opr.h
+index 7c5e851c8..0d1504a5e 100644
+--- a/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_opr.h
++++ b/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_opr.h
+@@ -90,6 +90,7 @@ struct s5p_mfc_regs {
+ 	void __iomem *d_metadata_buffer_addr;
+ 	void __iomem *d_metadata_buffer_size;
+ 	void __iomem *d_nal_start_options;/* v7 and v8 */
++	void __iomem *d_dec_timeout_value;
+ 	void __iomem *d_cpb_buffer_addr;
+ 	void __iomem *d_cpb_buffer_size;
+ 	void __iomem *d_available_dpb_flag_upper;
+@@ -167,6 +168,7 @@ struct s5p_mfc_regs {
+ 	void __iomem *d_used_dpb_flag_upper;/* v7 and v8 */
+ 	void __iomem *d_used_dpb_flag_lower;/* v7 and v8 */
+ 	void __iomem *d_min_scratch_buffer_size; /* v10 and v12 */
++	void __iomem *d_force_pixel_val;
+ 	void __iomem *d_static_buffer_addr; /* v10 and v12 */
+ 	void __iomem *d_static_buffer_size; /* v10 and v12 */
+ 
 diff --git a/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_opr_v6.c b/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_opr_v6.c
-index 98f8292b3..ad0be2a2a 100644
+index 98f8292b3..2cfd72c4b 100644
 --- a/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_opr_v6.c
 +++ b/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_opr_v6.c
 @@ -521,7 +521,7 @@ static void s5p_mfc_dec_calc_dpb_size_v6(struct s5p_mfc_ctx *ctx)
@@ -595,6 +698,121 @@ index 98f8292b3..ad0be2a2a 100644
  	writel(start_num_byte, mfc_regs->d_cpb_buffer_offset);
  
  	mfc_debug_leave();
+@@ -697,6 +701,12 @@ static int s5p_mfc_set_dec_frame_buffer_v6(struct s5p_mfc_ctx *ctx)
+ 		buf_size1 -= DEC_VP9_STATIC_BUFFER_SIZE;
+ 	}
+ 
++	if (IS_MFCV11(dev) && ctx->codec_mode == S5P_FIMV_CODEC_HEVC_DEC) {
++		/* Vendor v11.2 D_INIT_BUF_OPT_DYNAMIC_DPB_SET */
++		u32 opt = readl(mfc_regs->d_init_buffer_options);
++		writel(opt | S5P_FIMV_D_INIT_BUF_OPT_DYNAMIC_DPB_SET_V11,
++		       mfc_regs->d_init_buffer_options);
++	}
+ 	mfc_debug(2, "Buf1: %zx, buf_size1: %d (frames %d)\n",
+ 			buf_addr1, buf_size1, ctx->total_dpb_count);
+ 	if (buf_size1 < 0) {
+@@ -1771,6 +1781,15 @@ static int s5p_mfc_init_decode_v6(struct s5p_mfc_ctx *ctx)
+ 		writel(ctx->display_delay, mfc_regs->d_display_delay);
+ 	}
+ 
++	if (IS_MFCV11(dev)) {
++		/* Vendor v11.2 D_DEC_OPTIONS: conceal, parallel FW,
++		 * realloc interface and full header parsing (PPS). */
++		reg |= S5P_FIMV_D_OPT_CONCEAL_CONTROL_V11 |
++		       S5P_FIMV_D_OPT_PARALLEL_PROCESSING_V11 |
++		       S5P_FIMV_D_OPT_REALLOC_CONTROL_V11 |
++		       S5P_FIMV_D_OPT_SPECIAL_PARSING_V11;
++		writel(MFC_CONCEAL_COLOR_V11, mfc_regs->d_force_pixel_val);
++	}
+ 	if (IS_MFCV7_PLUS(dev) || IS_MFCV6_V2(dev)) {
+ 		writel(reg, mfc_regs->d_dec_options);
+ 		reg = 0;
+@@ -1802,8 +1821,11 @@ static int s5p_mfc_init_decode_v6(struct s5p_mfc_ctx *ctx)
+ 		writel(0x0, mfc_regs->pixel_format);
+ 
+ 
+-	/* sei parse */
+-	writel(ctx->sei_fp_parse & 0x1, mfc_regs->d_sei_enable);
++	/* sei parse: vendor v11.2 enables recovery parsing */
++	reg = ctx->sei_fp_parse & 0x1;
++	if (IS_MFCV11(dev))
++		reg |= S5P_FIMV_D_OPT_SEI_RECOVERY_PARSING_V11;
++	writel(reg, mfc_regs->d_sei_enable);
+ 
+ 	writel(ctx->inst_no, mfc_regs->instance_id);
+ 	s5p_mfc_hw_call(dev->mfc_cmds, cmd_host2risc, dev,
+@@ -1833,7 +1855,40 @@ static int s5p_mfc_decode_one_frame_v6(struct s5p_mfc_ctx *ctx,
+ 	struct s5p_mfc_dev *dev = ctx->dev;
+ 	const struct s5p_mfc_regs *mfc_regs = dev->mfc_regs;
+ 
+-	writel(ctx->dec_dst_flag, mfc_regs->d_available_dpb_flag_lower);
++	if (IS_MFCV11(dev) && ctx->codec_mode == S5P_FIMV_CODEC_HEVC_DEC) {
++		unsigned int free_slots = ctx->dec_dst_flag & ~ctx->dynamic_used;
++		unsigned int nal_opt;
++		int slot;
++		if (!free_slots)
++			free_slots = ctx->dec_dst_flag;
++		slot = free_slots ? (ffs(free_slots) - 1) : 0;
++		ctx->dynamic_set = 1U << slot;
++		/* Vendor s5p_mfc_set_dynamic_dpb(): assign this slot
++		 * to the next NAL and write its plane address/size. */
++		writel(ctx->luma_size, mfc_regs->d_first_plane_dpb_size);
++		writel(ctx->chroma_size, mfc_regs->d_second_plane_dpb_size);
++		writel(ctx->stride[0], mfc_regs->d_first_plane_dpb_stride_size);
++		writel(ctx->stride[1], mfc_regs->d_second_plane_dpb_stride_size);
++		writel(ctx->dst_bufs[slot].cookie.raw.luma,
++		       mfc_regs->d_first_plane_dpb + slot * 4);
++		writel(ctx->dst_bufs[slot].cookie.raw.chroma,
++		       mfc_regs->d_second_plane_dpb + slot * 4);
++		writel(ctx->dynamic_set, mfc_regs->d_dynamic_dpb_flag_lower);
++		writel(0, mfc_regs->d_dynamic_dpb_flag_upper);
++		writel(ctx->dec_dst_flag, mfc_regs->d_available_dpb_flag_lower);
++		writel(0, mfc_regs->d_available_dpb_flag_upper);
++		nal_opt = readl(mfc_regs->d_nal_start_options);
++		if (readl(mfc_regs->d_display_status) &
++		    S5P_FIMV_D_DISP_STATUS_NEED_DPB_CHANGE_V11)
++			nal_opt |= S5P_FIMV_D_NAL_START_OPT_DPB_ADDRESS_CHANGE_V11;
++		else
++			nal_opt &= ~S5P_FIMV_D_NAL_START_OPT_DPB_ADDRESS_CHANGE_V11;
++		writel(nal_opt, mfc_regs->d_nal_start_options);
++		/* Vendor MFC_TIMEOUT_VALUE: 299.4ms ~ 2.25s hardware timeout */
++		writel(MFC_DEC_TIMEOUT_VALUE_V11, mfc_regs->d_dec_timeout_value);
++	} else {
++		writel(ctx->dec_dst_flag, mfc_regs->d_available_dpb_flag_lower);
++	}
+ 	writel(ctx->slice_interface & 0x1, mfc_regs->d_slice_if_enable);
+ 
+ 	writel(ctx->inst_no, mfc_regs->instance_id);
+@@ -2325,7 +2380,11 @@ static int s5p_mfc_get_int_err_v6(struct s5p_mfc_dev *dev)
+ 
+ static int s5p_mfc_err_dec_v6(unsigned int err)
+ {
+-	return (err & S5P_FIMV_ERR_DEC_MASK_V6) >> S5P_FIMV_ERR_DEC_SHIFT_V6;
++	unsigned int e = (err & S5P_FIMV_ERR_DEC_MASK_V6) >> S5P_FIMV_ERR_DEC_SHIFT_V6;
++	/* Vendor warning range (150..222): conceal/warning, not fatal */
++	if (e >= 150 && e <= 222)
++		return 0;
++	return e;
+ }
+ 
+ static int s5p_mfc_get_img_width_v6(struct s5p_mfc_dev *dev)
+@@ -2617,6 +2676,16 @@ const struct s5p_mfc_regs *s5p_mfc_init_regs_v6_plus(struct s5p_mfc_dev *dev)
+ 	R(d_display_crop_info1, S5P_FIMV_D_DISPLAY_CROP_INFO1_V8);
+ 	R(d_display_crop_info2, S5P_FIMV_D_DISPLAY_CROP_INFO2_V8);
+ 	R(d_min_scratch_buffer_size, S5P_FIMV_D_MIN_SCRATCH_BUFFER_SIZE_V8);
++	R(d_min_first_plane_dpb_size, S5P_FIMV_D_MIN_LUMA_DPB_SIZE_V6);
++	R(d_min_second_plane_dpb_size, S5P_FIMV_D_MIN_CHROMA_DPB_SIZE_V6);
++	R(d_min_third_plane_dpb_size, S5P_FIMV_D_MIN_THIRD_PLANE_DPB_SIZE_V11);
++	R(d_dynamic_dpb_flag_upper, S5P_FIMV_D_DYNAMIC_DPB_FLAG_UPPER_V11);
++	R(d_available_dpb_flag_upper, S5P_FIMV_D_AVAILABLE_DPB_FLAG_UPPER_V11);
++	R(d_nal_start_options, S5P_FIMV_D_NAL_START_OPTIONS_V11);
++	R(d_dec_timeout_value, S5P_FIMV_D_DEC_TIMEOUT_VALUE_V11);
++	R(d_dynamic_dpb_flag_lower, S5P_FIMV_D_DYNAMIC_DPB_FLAG_LOWER_V11);
++	R(d_used_dpb_flag_lower, S5P_FIMV_D_USED_DPB_FLAG_LOWER_V11);
++	R(d_force_pixel_val, S5P_FIMV_D_FORCE_PIXEL_VAL_V11);
+ 
+ 	/* encoder registers */
+ 	R(e_padding_ctrl, S5P_FIMV_E_PADDING_CTRL_V8);
 -- 
-2.98.0
+2.43.0
 
