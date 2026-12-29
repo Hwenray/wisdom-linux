@@ -1,0 +1,303 @@
+From 64aa02f315da17969b6c07572e84a4e287125f01 Mon Sep 17 00:00:00 2001
+From: Hwenray <hwenray@outlook.com>
+Date: Mon, 28 Dec 2026 17:44:02 +0800
+Subject: [PATCH 1/4] clk: samsung: add Exynos7885 MFCMSCL clock support
+
+The MFCMSCL block provides the MFC IP clock and the MSCL bus clock. Add the
+CMU_TOP mux, gate and divider for MFC and MSCL, and a CMU_MFCMSCL provider
+with the MSCL_USER and MFC_USER muxes and the MFC IP clock gate. The top clock
+tree follows the vendor layout: mux -> gate -> divider.
+
+Size CLKS_NR_TOP and CLKS_NR_MFCMSCL to include the new IDs, and register the
+TOP MFC/MSCL registers only when the MFCMSCL CMU is enabled in the boot DT so
+non-MFC boards keep the bootloader auto-gating. Fail the CMU probe if the MSCL
+bus clock cannot be enabled instead of continuing to write registers.
+
+Signed-off-by: Hwenray <hwenray@outlook.com>
+---
+ .../clock/samsung,exynos7885-clock.yaml       |  22 ++++
+ drivers/clk/samsung/clk-exynos7885.c          | 109 ++++++++++++++++--
+ include/dt-bindings/clock/exynos7885.h        |  11 ++
+ 3 files changed, 133 insertions(+), 9 deletions(-)
+
+diff --git a/Documentation/devicetree/bindings/clock/samsung,exynos7885-clock.yaml b/Documentation/devicetree/bindings/clock/samsung,exynos7885-clock.yaml
+index 98d0d1768..26f3f70b1 100644
+--- a/Documentation/devicetree/bindings/clock/samsung,exynos7885-clock.yaml
++++ b/Documentation/devicetree/bindings/clock/samsung,exynos7885-clock.yaml
+@@ -37,6 +37,7 @@ properties:
+       - samsung,exynos7885-cmu-peri
+       - samsung,exynos7885-cmu-dispaud
+       - samsung,exynos7885-cmu-g3d
++      - samsung,exynos7885-cmu-mfcmscl
+       - samsung,exynos7885-cmu-cpucl0
+       - samsung,exynos7885-cmu-cpucl1
+       - samsung,exynos7885-cmu-cpucl2
+@@ -82,6 +83,27 @@ allOf:
+             - const: oscclk
+             - const: dout_dispaud_cpu
+ 
++  - if:
++      properties:
++        compatible:
++          contains:
++            const: samsung,exynos7885-cmu-mfcmscl
++
++    then:
++      required:
++        - power-domains
++      properties:
++        clocks:
++          items:
++            - description: External reference clock (26 MHz)
++            - description: MFCMSCL bus clock (from CMU_TOP)
++            - description: MFC core clock (from CMU_TOP)
++        clock-names:
++          items:
++            - const: oscclk
++            - const: dout_mfcmscl_mscl
++            - const: dout_mfcmscl_mfc
++
+   - if:
+       properties:
+         compatible:
+diff --git a/drivers/clk/samsung/clk-exynos7885.c b/drivers/clk/samsung/clk-exynos7885.c
+index 219aa70fa..a6bd5646b 100644
+--- a/drivers/clk/samsung/clk-exynos7885.c
++++ b/drivers/clk/samsung/clk-exynos7885.c
+@@ -22,13 +22,14 @@
+ #include "clk-exynos-arm64.h"
+ 
+ /* NOTE: Must be equal to the last clock ID increased by one */
+-#define CLKS_NR_TOP			(CLK_DOUT_CIS_CLK1 + 1)
++#define CLKS_NR_TOP			(CLK_DOUT_MFCMSCL_MSCL + 1)
+ #define CLKS_NR_CORE			(CLK_GOUT_ADC_S1 + 1)
+ #define CLKS_NR_PERI			(CLK_GOUT_TMU_PCLK + 1)
+ #define CLKS_NR_FSYS			(CLK_FSYS_USB30DRD_REF_CLK + 1)
+ #define CLKS_NR_DISPAUD			(CLK_GOUT_SMMU_DPU_CLK + 1)
+ #define CLKS_NR_G3D			(CLK_DOUT_G3D_BUSP + 1)
+ #define CLKS_NR_CPUCL			(CLK_DOUT_CPUCL_CPU + 1)
++#define CLKS_NR_MFCMSCL			(CLK_MOUT_MFCMSCL_MSCL_USER + 1)
+ 
+ static bool exynos7885_enable_dispaud;
+ 
+@@ -50,6 +51,8 @@ static bool exynos7885_enable_dispaud;
+ #define CLK_CON_MUX_MUX_CLKCMU_FSYS_MMC_EMBD	0x1030
+ #define CLK_CON_MUX_MUX_CLKCMU_FSYS_MMC_SDIO	0x1034
+ #define CLK_CON_MUX_MUX_CLKCMU_FSYS_USB30DRD	0x1038
++#define CLK_CON_MUX_MUX_CLKCMU_MFCMSCL_MFC	0x1048
++#define CLK_CON_MUX_MUX_CLKCMU_MFCMSCL_MSCL	0x104c
+ #define CLK_CON_MUX_MUX_CLKCMU_PERI_BUS		0x1058
+ #define CLK_CON_MUX_MUX_CLKCMU_PERI_SPI0	0x105c
+ #define CLK_CON_MUX_MUX_CLKCMU_PERI_SPI1	0x1060
+@@ -74,6 +77,8 @@ static bool exynos7885_enable_dispaud;
+ #define CLK_CON_DIV_CLKCMU_FSYS_MMC_SDIO	0x1850
+ #define CLK_CON_DIV_CLKCMU_FSYS_USB30DRD	0x1854
+ #define CLK_CON_DIV_CLKCMU_G3D_SWITCH		0x1858
++#define CLK_CON_DIV_CLKCMU_MFCMSCL_MFC		0x1868
++#define CLK_CON_DIV_CLKCMU_MFCMSCL_MSCL		0x186c
+ #define CLK_CON_DIV_CLKCMU_PERI_BUS		0x1874
+ #define CLK_CON_DIV_CLKCMU_PERI_SPI0		0x1878
+ #define CLK_CON_DIV_CLKCMU_PERI_SPI1		0x187c
+@@ -106,6 +111,8 @@ static bool exynos7885_enable_dispaud;
+ #define CLK_CON_GAT_GATE_CLKCMU_FSYS_MMC_SDIO	0x2050
+ #define CLK_CON_GAT_GATE_CLKCMU_FSYS_USB30DRD	0x2054
+ #define CLK_CON_GAT_GATE_CLKCMU_G3D_SWITCH	0x2058
++#define CLK_CON_GAT_GATE_CLKCMU_MFCMSCL_MFC	0x2068
++#define CLK_CON_GAT_GATE_CLKCMU_MFCMSCL_MSCL	0x206c
+ #define CLK_CON_GAT_GATE_CLKCMU_PERI_BUS	0x207c
+ #define CLK_CON_GAT_GATE_CLKCMU_PERI_SPI0	0x2080
+ #define CLK_CON_GAT_GATE_CLKCMU_PERI_SPI1	0x2084
+@@ -192,6 +199,15 @@ static const unsigned long top_clk_regs[] __initconst = {
+ 	CLK_CON_GAT_GATE_CLKCMU_PERI_USI2,
+ };
+ 
++static const unsigned long top_mfcmscl_clk_regs[] __initconst = {
++	CLK_CON_MUX_MUX_CLKCMU_MFCMSCL_MFC,
++	CLK_CON_MUX_MUX_CLKCMU_MFCMSCL_MSCL,
++	CLK_CON_DIV_CLKCMU_MFCMSCL_MFC,
++	CLK_CON_DIV_CLKCMU_MFCMSCL_MSCL,
++	CLK_CON_GAT_GATE_CLKCMU_MFCMSCL_MFC,
++	CLK_CON_GAT_GATE_CLKCMU_MFCMSCL_MSCL,
++};
++
+ static const struct samsung_pll_clock top_pll_clks[] __initconst = {
+ 	PLL(pll_1417x, CLK_FOUT_SHARED0_PLL, "fout_shared0_pll", "oscclk",
+ 	    PLL_LOCKTIME_PLL_SHARED0, PLL_CON0_PLL_SHARED0,
+@@ -233,6 +249,8 @@ PNAME(mout_fsys_mmc_embd_p)	= { "dout_shared0_div2", "dout_shared1_div2" };
+ PNAME(mout_fsys_mmc_sdio_p)	= { "dout_shared0_div2", "dout_shared1_div2" };
+ PNAME(mout_fsys_usb30drd_p)	= { "dout_shared0_div4", "dout_shared1_div4" };
+ PNAME(mout_dispaud_cpu_p)	= { "dout_shared0_div2", "dout_shared1_div2" };
++PNAME(mout_mfcmscl_mfc_p)	= { "dout_shared0_div3", "dout_shared1_div4" };
++PNAME(mout_mfcmscl_mscl_p)	= { "dout_shared0_div3", "dout_shared1_div4" };
+ 
+ static const struct samsung_mux_clock top_mux_clks[] __initconst = {
+ 	/* TOP */
+@@ -242,6 +260,10 @@ static const struct samsung_mux_clock top_mux_clks[] __initconst = {
+ 	    PLL_CON0_PLL_SHARED1, 4, 1),
+ 	MUX(CLK_MOUT_DISPAUD_CPU, "mout_dispaud_cpu", mout_dispaud_cpu_p,
+ 	    CLK_CON_MUX_MUX_CLKCMU_DISPAUD_CPU, 0, 1),
++	MUX(CLK_MOUT_MFCMSCL_MFC, "mout_mfcmscl_mfc", mout_mfcmscl_mfc_p,
++	    CLK_CON_MUX_MUX_CLKCMU_MFCMSCL_MFC, 0, 1),
++	MUX(CLK_MOUT_MFCMSCL_MSCL, "mout_mfcmscl_mscl", mout_mfcmscl_mscl_p,
++	    CLK_CON_MUX_MUX_CLKCMU_MFCMSCL_MSCL, 0, 1),
+ 
+ 	/* CORE */
+ 	MUX(CLK_MOUT_CORE_BUS, "mout_core_bus", mout_core_bus_p,
+@@ -309,6 +331,10 @@ static const struct samsung_div_clock top_div_clks[] __initconst = {
+ 	    CLK_CON_DIV_CLKCMU_DISPAUD_CPU, 0, 3),
+ 	DIV(CLK_DOUT_G3D_SWITCH, "dout_g3d_switch", "gout_g3d_switch",
+ 	    CLK_CON_DIV_CLKCMU_G3D_SWITCH, 0, 3),
++	DIV(CLK_DOUT_MFCMSCL_MFC, "dout_mfcmscl_mfc", "gout_mfcmscl_mfc",
++	    CLK_CON_DIV_CLKCMU_MFCMSCL_MFC, 0, 3),
++	DIV(CLK_DOUT_MFCMSCL_MSCL, "dout_mfcmscl_mscl", "gout_mfcmscl_mscl",
++	    CLK_CON_DIV_CLKCMU_MFCMSCL_MSCL, 0, 3),
+ 	DIV(CLK_DOUT_CPUCL0_SWITCH, "dout_cpucl0_switch", "gout_cpucl0_switch",
+ 	    CLK_CON_DIV_CLKCMU_CPUCL0_SWITCH, 0, 4),
+ 	DIV(CLK_DOUT_CPUCL1_SWITCH, "dout_cpucl1_switch", "gout_cpucl1_switch",
+@@ -365,6 +391,10 @@ static const struct samsung_gate_clock top_gate_clks[] __initconst = {
+ 	/* The audio branch is untouched until exynos7885.dispaud=1 is used. */
+ 	GATE(CLK_GOUT_DISPAUD_CPU, "gout_dispaud_cpu", "mout_dispaud_cpu",
+ 	     CLK_CON_GAT_GATE_CLKCMU_DISPAUD_VCLK, 21, CLK_IGNORE_UNUSED, 0),
++	GATE(CLK_GOUT_MFCMSCL_MFC, "gout_mfcmscl_mfc", "mout_mfcmscl_mfc",
++	     CLK_CON_GAT_GATE_CLKCMU_MFCMSCL_MFC, 21, CLK_IGNORE_UNUSED, 0),
++	GATE(CLK_GOUT_MFCMSCL_MSCL, "gout_mfcmscl_mscl", "mout_mfcmscl_mscl",
++	     CLK_CON_GAT_GATE_CLKCMU_MFCMSCL_MSCL, 21, CLK_IGNORE_UNUSED, 0),
+ 	/*
+ 	 * Left out of top_clk_regs, so it keeps the hardware auto-gating mode
+ 	 * the bootloader set. It feeds CMU_G3D, which keeps it enabled.
+@@ -444,15 +474,23 @@ static const struct samsung_cmu_info top_cmu_info __initconst = {
+ static void __init exynos7885_cmu_top_init(struct device_node *np)
+ {
+ 	struct samsung_cmu_info cmu = top_cmu_info;
+-	unsigned long regs[ARRAY_SIZE(top_clk_regs) + 1];
+-
+-	if (exynos7885_enable_dispaud) {
+-		memcpy(regs, top_clk_regs, sizeof(top_clk_regs));
+-		regs[ARRAY_SIZE(top_clk_regs)] =
+-			CLK_CON_GAT_GATE_CLKCMU_DISPAUD_VCLK;
+-		cmu.clk_regs = regs;
+-		cmu.nr_clk_regs = ARRAY_SIZE(regs);
++	unsigned long regs[ARRAY_SIZE(top_clk_regs) +
++			   ARRAY_SIZE(top_mfcmscl_clk_regs) + 1];
++	struct device_node *mfcmscl;
++
++	memcpy(regs, top_clk_regs, sizeof(top_clk_regs));
++	cmu.clk_regs = regs;
++	if (exynos7885_enable_dispaud)
++		regs[cmu.nr_clk_regs++] = CLK_CON_GAT_GATE_CLKCMU_DISPAUD_VCLK;
++
++	/* Do not switch these gates to manual mode on non-MFC boards. */
++	mfcmscl = of_find_compatible_node(NULL, NULL, "samsung,exynos7885-cmu-mfcmscl");
++	if (mfcmscl && of_device_is_available(mfcmscl)) {
++		memcpy(regs + cmu.nr_clk_regs, top_mfcmscl_clk_regs,
++		       sizeof(top_mfcmscl_clk_regs));
++		cmu.nr_clk_regs += ARRAY_SIZE(top_mfcmscl_clk_regs);
+ 	}
++	of_node_put(mfcmscl);
+ 
+ 	exynos_arm64_register_cmu(NULL, np, &cmu);
+ }
+@@ -1206,6 +1244,46 @@ static int exynos7885_g3d_register_notifier(struct device *dev)
+ 	return clk_notifier_register(pll, &exynos7885_g3d_pll_nb);
+ }
+ 
++/* ---- CMU_MFCMSCL -------------------------------------------------------- */
++
++/* Register Offset definitions for CMU_MFCMSCL (0x12cb0000) */
++#define PLL_CON0_MUX_CLKCMU_MFCMSCL_MFC_USER	0x0100
++#define PLL_CON0_MUX_CLKCMU_MFCMSCL_MSCL_USER	0x0120
++#define CLK_CON_GAT_GOUT_BLK_MFCMSCL_UID_MFC_IPCLKPORT_CLK	0x2058
++
++static const unsigned long mfcmscl_clk_regs[] __initconst = {
++	PLL_CON0_MUX_CLKCMU_MFCMSCL_MSCL_USER,
++	PLL_CON0_MUX_CLKCMU_MFCMSCL_MFC_USER,
++	CLK_CON_GAT_GOUT_BLK_MFCMSCL_UID_MFC_IPCLKPORT_CLK,
++};
++
++PNAME(mout_mfcmscl_mscl_user_p)	= { "oscclk", "dout_mfcmscl_mscl" };
++PNAME(mout_mfcmscl_mfc_user_p)	= { "oscclk", "dout_mfcmscl_mfc" };
++
++static const struct samsung_mux_clock mfcmscl_mux_clks[] __initconst = {
++	MUX(CLK_MOUT_MFCMSCL_MSCL_USER, "mout_mfcmscl_mscl_user",
++	    mout_mfcmscl_mscl_user_p, PLL_CON0_MUX_CLKCMU_MFCMSCL_MSCL_USER,
++	    4, 1),
++	MUX_F(CLK_MOUT_MFCMSCL_MFC_USER, "mout_mfcmscl_mfc_user",
++	      mout_mfcmscl_mfc_user_p, PLL_CON0_MUX_CLKCMU_MFCMSCL_MFC_USER,
++	      4, 1, CLK_OPS_PARENT_ENABLE, 0),
++};
++
++static const struct samsung_gate_clock mfcmscl_gate_clks[] __initconst = {
++	GATE(CLK_GOUT_MFC_CLK, "gout_mfc_clk", "mout_mfcmscl_mfc_user",
++	     CLK_CON_GAT_GOUT_BLK_MFCMSCL_UID_MFC_IPCLKPORT_CLK, 21, 0, 0),
++};
++
++static const struct samsung_cmu_info mfcmscl_cmu_info __initconst = {
++	.mux_clks		= mfcmscl_mux_clks,
++	.nr_mux_clks		= ARRAY_SIZE(mfcmscl_mux_clks),
++	.gate_clks		= mfcmscl_gate_clks,
++	.nr_gate_clks		= ARRAY_SIZE(mfcmscl_gate_clks),
++	.nr_clk_ids		= CLKS_NR_MFCMSCL,
++	.clk_regs		= mfcmscl_clk_regs,
++	.nr_clk_regs		= ARRAY_SIZE(mfcmscl_clk_regs),
++};
++
+ /* ---- CMU_CPUCL0 (A73), CMU_CPUCL1, CMU_CPUCL2 (A53) ------------------------ */
+ 
+ #define PLL_LOCKTIME_PLL_CPUCL			0x0000
+@@ -1341,6 +1419,16 @@ static int __init exynos7885_cmu_probe(struct platform_device *pdev)
+ 	if (info == &dispaud_cmu_info && !exynos7885_enable_dispaud)
+ 		return -ENODEV;
+ 
++	/* The common helper continues to access registers on bus clock errors. */
++	if (info == &mfcmscl_cmu_info) {
++		struct clk *bus;
++
++		bus = devm_clk_get_enabled(dev, "dout_mfcmscl_mscl");
++		if (IS_ERR(bus))
++			return dev_err_probe(dev, PTR_ERR(bus),
++					     "cannot enable MFCMSCL bus clock\n");
++	}
++
+ 	exynos_arm64_register_cmu(dev, dev->of_node, info);
+ 
+ 	if (info == &g3d_cmu_info)
+@@ -1362,6 +1450,9 @@ static const struct of_device_id exynos7885_cmu_of_match[] = {
+ 	}, {
+ 		.compatible = "samsung,exynos7885-cmu-g3d",
+ 		.data = &g3d_cmu_info,
++	}, {
++		.compatible = "samsung,exynos7885-cmu-mfcmscl",
++		.data = &mfcmscl_cmu_info,
+ 	}, {
+ 		.compatible = "samsung,exynos7885-cmu-cpucl0",
+ 		.data = &cpucl0_cmu_info,
+diff --git a/include/dt-bindings/clock/exynos7885.h b/include/dt-bindings/clock/exynos7885.h
+index 78521288a..0b562ee35 100644
+--- a/include/dt-bindings/clock/exynos7885.h
++++ b/include/dt-bindings/clock/exynos7885.h
+@@ -89,6 +89,12 @@
+ #define CLK_GOUT_CIS_CLK1		78
+ #define CLK_DOUT_CIS_CLK0		79
+ #define CLK_DOUT_CIS_CLK1		80
++#define CLK_MOUT_MFCMSCL_MFC		81
++#define CLK_MOUT_MFCMSCL_MSCL		82
++#define CLK_GOUT_MFCMSCL_MFC		83
++#define CLK_GOUT_MFCMSCL_MSCL		84
++#define CLK_DOUT_MFCMSCL_MFC		85
++#define CLK_DOUT_MFCMSCL_MSCL		86
+ 
+ /* CMU_CORE */
+ #define CLK_MOUT_CORE_BUS_USER			1
+@@ -214,4 +220,9 @@
+ #define CLK_MOUT_CPUCL_CPU			4
+ #define CLK_DOUT_CPUCL_CPU			5
+ 
++/* CMU_MFCMSCL */
++#define CLK_MOUT_MFCMSCL_MFC_USER		1
++#define CLK_GOUT_MFC_CLK			2
++#define CLK_MOUT_MFCMSCL_MSCL_USER		3
++
+ #endif /* _DT_BINDINGS_CLOCK_EXYNOS_7885_H */
+-- 
+2.98.0
+

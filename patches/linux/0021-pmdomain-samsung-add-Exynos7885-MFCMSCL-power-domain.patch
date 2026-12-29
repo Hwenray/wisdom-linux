@@ -1,0 +1,62 @@
+From a3c930c96a16296b2d3174b915888c2a0f7d03ab Mon Sep 17 00:00:00 2001
+From: Hwenray <hwenray@outlook.com>
+Date: Mon, 28 Dec 2026 17:44:02 +0800
+Subject: [PATCH 2/4] pmdomain: samsung: add Exynos7885 MFCMSCL power domain
+
+The MFCMSCL power domain at 0x11c84040 powers MFC, MSCL, JPEG and G2D. The
+vendor power-on sequence writes 0xf to PMU+0x4040 and waits for PMU+0x4044
+to read 0xf, which is what the generic local_pwr_cfg handling does. Use the
+same power-once and keep-on approach as the G3D domain. The SYS_PWR_REG
+power-off sequence and CMU save/restore are not implemented yet.
+
+Signed-off-by: Hwenray <hwenray@outlook.com>
+---
+ .../devicetree/bindings/power/pd-samsung.yaml        |  1 +
+ drivers/pmdomain/samsung/exynos-pm-domains.c         | 12 ++++++++++++
+ 2 files changed, 13 insertions(+)
+
+diff --git a/Documentation/devicetree/bindings/power/pd-samsung.yaml b/Documentation/devicetree/bindings/power/pd-samsung.yaml
+index c53588464..d52f7ae26 100644
+--- a/Documentation/devicetree/bindings/power/pd-samsung.yaml
++++ b/Documentation/devicetree/bindings/power/pd-samsung.yaml
+@@ -29,6 +29,7 @@ properties:
+       - samsung,exynos5433-pd
+       - samsung,exynos7885-dispaud-pd
+       - samsung,exynos7885-g3d-pd
++      - samsung,exynos7885-mfcmscl-pd
+ 
+   reg:
+     maxItems: 1
+diff --git a/drivers/pmdomain/samsung/exynos-pm-domains.c b/drivers/pmdomain/samsung/exynos-pm-domains.c
+index 5830b5f14..005fef19b 100644
+--- a/drivers/pmdomain/samsung/exynos-pm-domains.c
++++ b/drivers/pmdomain/samsung/exynos-pm-domains.c
+@@ -115,6 +115,15 @@ static const struct exynos_pm_domain_config exynos7885_g3d_cfg = {
+ 	.power_on_once		= true,
+ };
+ 
++/* Same for MFCMSCL (MFC / MSCL / JPEG / G2D): power it up once and keep it
++ * on. No SYS_PWR_REG sequence or CMU state save/restore is implemented yet.
++ */
++static const struct exynos_pm_domain_config exynos7885_mfcmscl_cfg = {
++	.local_pwr_cfg		= 0xf,
++	.keep_on		= true,
++	.power_on_once		= true,
++};
++
+ static const struct of_device_id exynos_pm_domain_of_match[] = {
+ 	{
+ 		.compatible = "samsung,exynos4210-pd",
+@@ -128,6 +137,9 @@ static const struct of_device_id exynos_pm_domain_of_match[] = {
+ 	}, {
+ 		.compatible = "samsung,exynos7885-g3d-pd",
+ 		.data = &exynos7885_g3d_cfg,
++	}, {
++		.compatible = "samsung,exynos7885-mfcmscl-pd",
++		.data = &exynos7885_mfcmscl_cfg,
+ 	},
+ 	{ },
+ };
+-- 
+2.98.0
+

@@ -1,0 +1,120 @@
+From b7ce9b6c614abbfa1b2dddc2ff21d73bb1f07be9 Mon Sep 17 00:00:00 2001
+From: Hwenray <hwenray@outlook.com>
+Date: Mon, 28 Dec 2026 17:44:03 +0800
+Subject: [PATCH 4/4] arm64: dts: exynos7885: add MFC and MFCMSCL nodes
+
+Add the CMU_MFCMSCL clock controller (0x12cb0000), the MFCMSCL power domain
+(0x11c84040) and the MFC v11.2 video codec (0x12c30000, GIC_SPI 197) as
+disabled nodes in exynos7885.dtsi. Leave them disabled in the default
+wisdom-sd profile and provide exynos7885-wisdom-mfc.dts as an opt-in boot DT
+for MFC bring-up: the CMU driver registers clocks only during boot, so these
+cannot be enabled by a late overlay.
+
+No IOMMU is attached yet, so the driver uses the coherent CMA pool. The
+MFCMSCL system MMU at 0x12c50000 (GIC_SPI 198) is left for later.
+
+Signed-off-by: Hwenray <hwenray@outlook.com>
+---
+ .../boot/dts/exynos/Makefile                  |  2 ++
+ .../boot/dts/exynos/exynos7885-wisdom-mfc.dts | 19 +++++++++++
+ arch/arm64/boot/dts/exynos/exynos7885.dtsi    | 34 +++++++++++++++++++
+ 3 files changed, 55 insertions(+)
+ create mode 100644 arch/arm64/boot/dts/exynos/exynos7885-wisdom-mfc.dts
+
+diff --git a/arch/arm64/boot/dts/exynos/Makefile b/arch/arm64/boot/dts/exynos/Makefile
+--- a/arch/arm64/boot/dts/exynos/Makefile
++++ b/arch/arm64/boot/dts/exynos/Makefile
+@@ -13,6 +13,7 @@
+ 	exynos7884b-a10.dtb		\
+ 	exynos7885-jackpotlte.dtb	\
+ 	exynos7885-wisdom.dtb		\
++	exynos7885-wisdom-mfc.dtb	\
+ 	exynos7885-wisdom-sd.dtb	\
+ 	exynos7904-t510.dtb		\
+ 	exynos7885-xcover4s.dtb		\
+@@ -28,4 +29,5 @@
+ 
+ # Symbols for overlays that bring up one device at a time
+ DTC_FLAGS_exynos7885-wisdom := -@
++DTC_FLAGS_exynos7885-wisdom-mfc := -@
+ DTC_FLAGS_exynos7885-wisdom-sd := -@
+diff --git a/arch/arm64/boot/dts/exynos/exynos7885-wisdom-mfc.dts b/arch/arm64/boot/dts/exynos/exynos7885-wisdom-mfc.dts
+new file mode 100644
+index 000000000..ad8fcd6f9
+--- /dev/null
++++ b/arch/arm64/boot/dts/exynos/exynos7885-wisdom-mfc.dts
+@@ -0,0 +1,19 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * SM-P200 (wisdom): opt-in MFC v11 bring-up only. Enable the power
++ * domain and CMU in the boot DT, not in a late overlay.
++ */
++
++#include "exynos7885-wisdom-sd.dts"
++
++&pd_mfcmscl {
++	status = "okay";
++};
++
++&cmu_mfcmscl {
++	status = "okay";
++};
++
++&mfc {
++	status = "okay";
++};
+diff --git a/arch/arm64/boot/dts/exynos/exynos7885.dtsi b/arch/arm64/boot/dts/exynos/exynos7885.dtsi
+index 9e96fc015..852b3bb94 100644
+--- a/arch/arm64/boot/dts/exynos/exynos7885.dtsi
++++ b/arch/arm64/boot/dts/exynos/exynos7885.dtsi
+@@ -472,6 +472,19 @@ cmu_dispaud: clock-controller@14800000 {
+ 			status = "disabled";
+ 		};
+ 
++		cmu_mfcmscl: clock-controller@12cb0000 {
++			compatible = "samsung,exynos7885-cmu-mfcmscl";
++			reg = <0x12cb0000 0x8000>;
++			#clock-cells = <1>;
++			clocks = <&oscclk>,
++				 <&cmu_top CLK_DOUT_MFCMSCL_MSCL>,
++				 <&cmu_top CLK_DOUT_MFCMSCL_MFC>;
++			clock-names = "oscclk", "dout_mfcmscl_mscl",
++				      "dout_mfcmscl_mfc";
++			power-domains = <&pd_mfcmscl>;
++			status = "disabled";
++		};
++
+ 		pinctrl_alive: pinctrl@11cb0000 {
+ 			compatible = "samsung,exynos7885-pinctrl";
+ 			reg = <0x11cb0000 0x1000>;
+@@ -525,6 +538,27 @@ pd_dispaud: power-domain@11c84020 {
+ 			status = "disabled";
+ 		};
+ 
++		pd_mfcmscl: power-domain@11c84040 {
++			compatible = "samsung,exynos7885-mfcmscl-pd";
++			reg = <0x11c84040 0x20>;
++			#power-domain-cells = <0>;
++			status = "disabled";
++		};
++
++		mfc: mfc@12c30000 {
++			compatible = "samsung,mfc-v11";
++			reg = <0x12c30000 0x10000>;
++			interrupts = <GIC_SPI 197 IRQ_TYPE_LEVEL_HIGH>;
++			clocks = <&cmu_mfcmscl CLK_GOUT_MFC_CLK>;
++			clock-names = "mfc";
++			assigned-clocks = <&cmu_mfcmscl CLK_MOUT_MFCMSCL_MSCL_USER>,
++					  <&cmu_mfcmscl CLK_MOUT_MFCMSCL_MFC_USER>;
++			assigned-clock-parents = <&cmu_top CLK_DOUT_MFCMSCL_MSCL>,
++						 <&cmu_top CLK_DOUT_MFCMSCL_MFC>;
++			power-domains = <&pd_mfcmscl>;
++			status = "disabled";
++		};
++
+ 		pd_g3d: power-domain@11c840a0 {
+ 			compatible = "samsung,exynos7885-g3d-pd";
+ 			reg = <0x11c840a0 0x20>;
+-- 
+2.98.0
+

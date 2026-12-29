@@ -1,0 +1,600 @@
+From 5e9f8359ffcc81af69da8d1afa4d8a8ee1717d7e Mon Sep 17 00:00:00 2001
+From: Hwenray <hwenray@outlook.com>
+Date: Mon, 28 Dec 2026 17:44:02 +0800
+Subject: [PATCH] media: s5p-mfc: add support for MFC v11
+
+The Exynos 7885 MFC reports IP version 0x1120 (v11.2). Add the v11 variant
+to s5p-mfc: register definitions (H2R interrupt counter control at 0x0024,
+MFC version at 0xF028), PAGE_ALIGNed context buffers, a 3 MiB CPB, firmware
+s5p-mfc-v11.fw and the mfc clock.
+
+Read the firmware build date from FW_VERSION and validate MFC_VERSION; when
+the firmware is from 2017-09-05 or later, restart the H2R interrupt counter
+before each command like the vendor v11.2 driver does. Use the +1024 v11
+H.264 MV block offset, align S_FMT sizeimage, vb2 allocation and the CPB
+hardware register to 512 bytes, and clear the HWACG 0x7120 register on
+wakeup. Clean up clocks and interrupt flags on init_hw failures and install
+the IRQ only after the hardware ops are ready.
+
+The v11 firmware rejects buffers below RISC_BASE_ADDRESS with error 0x37
+("Interrupt Error: 00000037").  CMA allocates first-fit, so a VB2 buffer
+requested after probe can land in a free CMA hole below mem_base.  Keep all
+CMA holes below mem_base busy with never-used allocations so stream, DPB
+and MV buffers always stay above the firmware base.
+
+The first bring-up is decode-only and exposes H.264 8-bit NV12M/NV21M;
+HEVC, MVC and encoding stay disabled.  Tested on SM-P200: ffmpeg
+h264_v4l2m2m decodes a 90-frame 640x360 stream bit-identically to software.
+
+Signed-off-by: Hwenray <hwenray@outlook.com>
+---
+ .../bindings/media/samsung,s5p-mfc.yaml       |   1 +
+ .../platform/samsung/s5p-mfc/regs-mfc-v11.h   |  47 ++++++
+ .../media/platform/samsung/s5p-mfc/s5p_mfc.c  | 146 +++++++++++++++---
+ .../platform/samsung/s5p-mfc/s5p_mfc_cmd_v6.c |   6 +
+ .../platform/samsung/s5p-mfc/s5p_mfc_common.h |  14 +-
+ .../platform/samsung/s5p-mfc/s5p_mfc_ctrl.c   |  37 +++++
+ .../platform/samsung/s5p-mfc/s5p_mfc_dec.c    |  31 +++-
+ .../platform/samsung/s5p-mfc/s5p_mfc_opr_v6.c |   8 +-
+ 8 files changed, 263 insertions(+), 27 deletions(-)
+ create mode 100644 drivers/media/platform/samsung/s5p-mfc/regs-mfc-v11.h
+
+diff --git a/Documentation/devicetree/bindings/media/samsung,s5p-mfc.yaml b/Documentation/devicetree/bindings/media/samsung,s5p-mfc.yaml
+index b46cc7807..a0890edb5 100644
+--- a/Documentation/devicetree/bindings/media/samsung,s5p-mfc.yaml
++++ b/Documentation/devicetree/bindings/media/samsung,s5p-mfc.yaml
+@@ -24,6 +24,7 @@ properties:
+           - samsung,mfc-v7                # Exynos5420
+           - samsung,mfc-v8                # Exynos5800
+           - samsung,mfc-v10               # Exynos7880
++          - samsung,mfc-v11               # Exynos7885
+           - tesla,fsd-mfc                 # Tesla FSD
+       - items:
+           - enum:
+diff --git a/drivers/media/platform/samsung/s5p-mfc/regs-mfc-v11.h b/drivers/media/platform/samsung/s5p-mfc/regs-mfc-v11.h
+new file mode 100644
+index 000000000..0ce5bcb06
+--- /dev/null
++++ b/drivers/media/platform/samsung/s5p-mfc/regs-mfc-v11.h
+@@ -0,0 +1,47 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * Register definition file for Samsung MFC V11 interface (FIMV) driver
++ *
++ * Copyright (c) 2022 Samsung Electronics Co., Ltd.
++ *		http://www.samsung.com/
++ */
++
++#ifndef _REGS_MFC_V11_H
++#define _REGS_MFC_V11_H
++
++#include <linux/mm.h>
++#include <linux/sizes.h>
++#include "regs-mfc-v10.h"
++
++/* MFCv11 register definitions */
++#define S5P_FIMV_HOST2RISC_INT_COUNTER_CTRL_V11		0x0024
++#define S5P_FIMV_HOST2RISC_INT_COUNTER_V11		0x0028
++#define S5P_FIMV_MFC_VERSION_V11			0xF028
++
++/* MFCv11.2 (Exynos 7885 / 7904) hardware version */
++#define MFC_HW_VERSION_V11				0x1120
++
++/* MFCv11 firmware version/date layout */
++#define MFC_FW_VERSION_DATE_MASK			0xFFFFFF
++#define MFC_FW_VERSION_YEAR_MASK			0xFF0000
++#define MFC_FW_VERSION_MONTH_MASK			0xFF00
++#define MFC_FW_VERSION_DAY_MASK				0xFF
++#define MFC_FW_VERSION_INFO_MASK			0xFF000000
++
++/* MFCv11 Context buffer sizes (same as MFCv12) */
++#define MFC_CTX_BUF_SIZE_V11		PAGE_ALIGN(30 * SZ_1K)
++#define MFC_H264_DEC_CTX_BUF_SIZE_V11	PAGE_ALIGN(2 * SZ_1M)
++#define MFC_OTHER_DEC_CTX_BUF_SIZE_V11	PAGE_ALIGN(30 * SZ_1K)
++#define MFC_H264_ENC_CTX_BUF_SIZE_V11	PAGE_ALIGN(100 * SZ_1K)
++#define MFC_HEVC_ENC_CTX_BUF_SIZE_V11	PAGE_ALIGN(40 * SZ_1K)
++#define MFC_OTHER_ENC_CTX_BUF_SIZE_V11	PAGE_ALIGN(25 * SZ_1K)
++
++/* MFCv11 variant defines */
++#define MAX_FW_SIZE_V11		(SZ_1M)
++#define MAX_CPB_SIZE_V11	(3 * SZ_1M)
++#define DEF_CPB_SIZE_V11	MAX_CPB_SIZE_V11
++#define MFC_CPB_ALIGN_V11	512
++#define MFC_VERSION_V11		0xB0
++#define MFC_NUM_PORTS_V11	1
++
++#endif /* _REGS_MFC_V11_H */
+diff --git a/drivers/media/platform/samsung/s5p-mfc/s5p_mfc.c b/drivers/media/platform/samsung/s5p-mfc/s5p_mfc.c
+index 510b1dd8c..a0e20d086 100644
+--- a/drivers/media/platform/samsung/s5p-mfc/s5p_mfc.c
++++ b/drivers/media/platform/samsung/s5p-mfc/s5p_mfc.c
+@@ -1215,6 +1215,67 @@ static void s5p_mfc_unconfigure_2port_memory(struct s5p_mfc_dev *mfc_dev)
+ 	vb2_dma_contig_clear_max_seg_size(mfc_dev->mem_dev[BANK_R_CTX]);
+ }
+ 
++struct s5p_mfc_guard_buf {
++	struct list_head list;
++	void *virt;
++	dma_addr_t dma;
++	size_t size;
++};
++
++/*
++ * The v11 firmware rejects buffers located below RISC_BASE_ADDRESS with
++ * "Interrupt Error: 00000037".  CMA allocates first-fit, so a VB2 buffer
++ * requested later can land in a free CMA hole below mem_base.  Fill every
++ * such hole with never-used allocations so that the stream, DPB and MV
++ * buffers always end up above mem_base.
++ */
++static int s5p_mfc_guard_cma_below_base(struct s5p_mfc_dev *mfc_dev)
++{
++	struct device *dev = &mfc_dev->plat_dev->dev;
++	size_t size = mfc_dev->mem_size;
++
++	while (size >= PAGE_SIZE) {
++		struct s5p_mfc_guard_buf *g;
++		dma_addr_t dma;
++		void *virt;
++
++		virt = dma_alloc_coherent(dev, size, &dma, GFP_KERNEL);
++		if (!virt) {
++			size >>= 1;
++			continue;
++		}
++		if (dma >= mfc_dev->mem_base) {
++			dma_free_coherent(dev, size, virt, dma);
++			size >>= 1;
++			continue;
++		}
++		g = kzalloc(sizeof(*g), GFP_KERNEL);
++		if (!g) {
++			dma_free_coherent(dev, size, virt, dma);
++			return -ENOMEM;
++		}
++		g->virt = virt;
++		g->dma = dma;
++		g->size = size;
++		list_add_tail(&g->list, &mfc_dev->guard_bufs);
++		dev_dbg(dev, "reserved %zu bytes at %pad below RISC base\n",
++			size, &dma);
++	}
++	return 0;
++}
++
++static void s5p_mfc_release_guard_bufs(struct s5p_mfc_dev *mfc_dev)
++{
++	struct device *dev = &mfc_dev->plat_dev->dev;
++	struct s5p_mfc_guard_buf *g, *tmp;
++
++	list_for_each_entry_safe(g, tmp, &mfc_dev->guard_bufs, list) {
++		list_del(&g->list);
++		dma_free_coherent(dev, g->size, g->virt, g->dma);
++		kfree(g);
++	}
++}
++
+ static int s5p_mfc_configure_common_memory(struct s5p_mfc_dev *mfc_dev)
+ {
+ 	struct device *dev = &mfc_dev->plat_dev->dev;
+@@ -1254,6 +1315,17 @@ static int s5p_mfc_configure_common_memory(struct s5p_mfc_dev *mfc_dev)
+ 		mfc_dev->dma_base[BANK_R_CTX] += offset;
+ 	}
+ 
++	if (IS_MFCV11(mfc_dev) && mfc_dev->mem_base) {
++		if (s5p_mfc_guard_cma_below_base(mfc_dev)) {
++			dev_err(dev, "failed to reserve CMA below RISC base\n");
++			s5p_mfc_release_guard_bufs(mfc_dev);
++			dma_free_coherent(dev, mem_size, mfc_dev->mem_virt,
++					  mfc_dev->mem_base);
++			bitmap_free(mfc_dev->mem_bitmap);
++			return -ENOMEM;
++		}
++	}
++
+ 	/* Firmware allocation cannot fail in this case */
+ 	s5p_mfc_alloc_firmware(mfc_dev);
+ 
+@@ -1270,6 +1342,7 @@ static void s5p_mfc_unconfigure_common_memory(struct s5p_mfc_dev *mfc_dev)
+ {
+ 	struct device *dev = &mfc_dev->plat_dev->dev;
+ 
++	s5p_mfc_release_guard_bufs(mfc_dev);
+ 	dma_free_coherent(dev, mfc_dev->mem_size, mfc_dev->mem_virt,
+ 			  mfc_dev->mem_base);
+ 	bitmap_free(mfc_dev->mem_bitmap);
+@@ -1318,6 +1391,7 @@ static int s5p_mfc_probe(struct platform_device *pdev)
+ 	}
+ 
+ 	dev->variant = of_device_get_match_data(&pdev->dev);
++	INIT_LIST_HEAD(&dev->guard_bufs);
+ 	if (!dev->variant) {
+ 		dev_err(&pdev->dev, "Failed to get device MFC hardware variant information\n");
+ 		return -ENOENT;
+@@ -1327,17 +1401,6 @@ static int s5p_mfc_probe(struct platform_device *pdev)
+ 	if (IS_ERR(dev->regs_base))
+ 		return PTR_ERR(dev->regs_base);
+ 
+-	ret = platform_get_irq(pdev, 0);
+-	if (ret < 0)
+-		return ret;
+-	dev->irq = ret;
+-	ret = devm_request_irq(&pdev->dev, dev->irq, s5p_mfc_irq,
+-					0, pdev->name, dev);
+-	if (ret) {
+-		dev_err(&pdev->dev, "Failed to install irq (%d)\n", ret);
+-		return ret;
+-	}
+-
+ 	ret = s5p_mfc_configure_dma_memory(dev);
+ 	if (ret < 0) {
+ 		dev_err(&pdev->dev, "failed to configure DMA memory\n");
+@@ -1410,6 +1473,18 @@ static int s5p_mfc_probe(struct platform_device *pdev)
+ 	s5p_mfc_init_hw_cmds(dev);
+ 	s5p_mfc_init_regs(dev);
+ 
++	/* Do not handle interrupts before the hardware ops are installed. */
++	ret = platform_get_irq(pdev, 0);
++	if (ret < 0)
++		return ret;
++	dev->irq = ret;
++	ret = devm_request_irq(&pdev->dev, dev->irq, s5p_mfc_irq,
++					0, pdev->name, dev);
++	if (ret) {
++		dev_err(&pdev->dev, "Failed to install irq (%d)\n", ret);
++		return ret;
++	}
++
+ 	/* Register decoder and encoder */
+ 	ret = video_register_device(dev->vfd_dec, VFL_TYPE_VIDEO, 0);
+ 	if (ret) {
+@@ -1419,13 +1494,19 @@ static int s5p_mfc_probe(struct platform_device *pdev)
+ 	v4l2_info(&dev->v4l2_dev,
+ 		  "decoder registered as /dev/video%d\n", dev->vfd_dec->num);
+ 
+-	ret = video_register_device(dev->vfd_enc, VFL_TYPE_VIDEO, 0);
+-	if (ret) {
+-		v4l2_err(&dev->v4l2_dev, "Failed to register video device\n");
+-		goto err_enc_reg;
++	if (IS_MFCV11(dev)) {
++		/* First v11 bring-up is decode-only. */
++		video_device_release(dev->vfd_enc);
++		dev->vfd_enc = NULL;
++	} else {
++		ret = video_register_device(dev->vfd_enc, VFL_TYPE_VIDEO, 0);
++		if (ret) {
++			v4l2_err(&dev->v4l2_dev, "Failed to register video device\n");
++			goto err_enc_reg;
++		}
++		v4l2_info(&dev->v4l2_dev,
++			  "encoder registered as /dev/video%d\n", dev->vfd_enc->num);
+ 	}
+-	v4l2_info(&dev->v4l2_dev,
+-		  "encoder registered as /dev/video%d\n", dev->vfd_enc->num);
+ 
+ 	pr_debug("%s--\n", __func__);
+ 	return 0;
+@@ -1435,7 +1516,8 @@ static int s5p_mfc_probe(struct platform_device *pdev)
+ 	video_unregister_device(dev->vfd_dec);
+ 	dev->vfd_dec = NULL;
+ err_dec_reg:
+-	video_device_release(dev->vfd_enc);
++	if (dev->vfd_enc)
++		video_device_release(dev->vfd_enc);
+ err_enc_alloc:
+ 	video_device_release(dev->vfd_dec);
+ err_dec_alloc:
+@@ -1680,6 +1762,31 @@ static const struct s5p_mfc_variant mfc_drvdata_v10 = {
+ 	.fw_name[0]     = "s5p-mfc-v10.fw",
+ };
+ 
++static const struct s5p_mfc_buf_size_v6 mfc_buf_size_v11 = {
++	.dev_ctx        = MFC_CTX_BUF_SIZE_V11,
++	.h264_dec_ctx   = MFC_H264_DEC_CTX_BUF_SIZE_V11,
++	.other_dec_ctx  = MFC_OTHER_DEC_CTX_BUF_SIZE_V11,
++	.h264_enc_ctx   = MFC_H264_ENC_CTX_BUF_SIZE_V11,
++	.hevc_enc_ctx   = MFC_HEVC_ENC_CTX_BUF_SIZE_V11,
++	.other_enc_ctx  = MFC_OTHER_ENC_CTX_BUF_SIZE_V11,
++};
++
++static const struct s5p_mfc_buf_size buf_size_v11 = {
++	.fw     = MAX_FW_SIZE_V11,
++	.cpb    = MAX_CPB_SIZE_V11,
++	.priv   = &mfc_buf_size_v11,
++};
++
++static const struct s5p_mfc_variant mfc_drvdata_v11 = {
++	.version        = MFC_VERSION_V11,
++	.version_bit    = MFC_V11_BIT,
++	.port_num       = MFC_NUM_PORTS_V11,
++	.buf_size       = &buf_size_v11,
++	.fw_name[0]     = "s5p-mfc-v11.fw",
++	.clk_names	= {"mfc"},
++	.num_clocks	= 1,
++};
++
+ static struct s5p_mfc_buf_size_v6 mfc_buf_size_v12 = {
+ 	.dev_ctx        = MFC_CTX_BUF_SIZE_V12,
+ 	.h264_dec_ctx   = MFC_H264_DEC_CTX_BUF_SIZE_V12,
+@@ -1727,6 +1834,9 @@ static const struct of_device_id exynos_mfc_match[] = {
+ 	}, {
+ 		.compatible = "samsung,mfc-v10",
+ 		.data = &mfc_drvdata_v10,
++	}, {
++		.compatible = "samsung,mfc-v11",
++		.data = &mfc_drvdata_v11,
+ 	}, {
+ 		.compatible = "tesla,fsd-mfc",
+ 		.data = &mfc_drvdata_v12,
+diff --git a/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_cmd_v6.c b/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_cmd_v6.c
+index f7c682fca..93e583253 100644
+--- a/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_cmd_v6.c
++++ b/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_cmd_v6.c
+@@ -21,6 +21,12 @@ static int s5p_mfc_cmd_host2risc_v6(struct s5p_mfc_dev *dev, int cmd)
+ 	/* Reset RISC2HOST command */
+ 	mfc_write(dev, 0x0, S5P_FIMV_RISC2HOST_CMD_V6);
+ 
++	/* Initialize and start the H2R interrupt counter (v11.2+) */
++	if (IS_MFCV11(dev) && dev->fw_date >= 0x170905) {
++		mfc_write(dev, 0x2, S5P_FIMV_HOST2RISC_INT_COUNTER_CTRL_V11);
++		mfc_write(dev, 0x1, S5P_FIMV_HOST2RISC_INT_COUNTER_CTRL_V11);
++	}
++
+ 	/* Issue the command */
+ 	mfc_write(dev, cmd, S5P_FIMV_HOST2RISC_CMD_V6);
+ 	mfc_write(dev, 0x1, S5P_FIMV_HOST2RISC_INT_V6);
+diff --git a/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_common.h b/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_common.h
+index 58dc17680..399311838 100644
+--- a/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_common.h
++++ b/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_common.h
+@@ -20,6 +20,7 @@
+ #include <media/videobuf2-v4l2.h>
+ #include "regs-mfc.h"
+ #include "regs-mfc-v12.h"
++#include "regs-mfc-v11.h"
+ 
+ #define S5P_MFC_NAME		"s5p-mfc"
+ 
+@@ -328,6 +329,7 @@ struct s5p_mfc_dev {
+ 	dma_addr_t mem_base;
+ 	unsigned long *mem_bitmap;
+ 	void *mem_virt;
++	struct list_head guard_bufs; /* CMA holes below mem_base kept busy */
+ 	dma_addr_t dma_base[BANK_CTX_NUM];
+ 	unsigned long hw_lock;
+ 	struct s5p_mfc_ctx *ctx[MFC_NUM_CONTEXTS];
+@@ -345,6 +347,7 @@ struct s5p_mfc_dev {
+ 	const struct s5p_mfc_hw_cmds *mfc_cmds;
+ 	const struct s5p_mfc_regs *mfc_regs;
+ 	enum s5p_mfc_fw_ver fw_ver;
++	u32 fw_date;	/* firmware build date, YYMMDD */
+ 	bool fw_get_done;
+ 	bool risc_on; /* indicates if RISC is on or off */
+ };
+@@ -789,6 +792,7 @@ void s5p_mfc_cleanup_queue(struct list_head *lh, struct vb2_queue *vq);
+ #define IS_MFCV7_PLUS(dev)	((dev)->variant->version >= 0x70)
+ #define IS_MFCV8_PLUS(dev)	((dev)->variant->version >= 0x80)
+ #define IS_MFCV10_PLUS(dev)	((dev)->variant->version >= 0xA0)
++#define IS_MFCV11(dev)		((dev)->variant->version == 0xB0)
+ #define IS_MFCV12(dev)		((dev)->variant->version >= 0xC0)
+ #define FW_HAS_E_MIN_SCRATCH_BUF(dev) (IS_MFCV10_PLUS(dev))
+ 
+@@ -797,15 +801,17 @@ void s5p_mfc_cleanup_queue(struct list_head *lh, struct vb2_queue *vq);
+ #define MFC_V7_BIT	BIT(2)
+ #define MFC_V8_BIT	BIT(3)
+ #define MFC_V10_BIT	BIT(5)
++#define MFC_V11_BIT	BIT(6)
+ #define MFC_V12_BIT	BIT(7)
+ 
+ #define MFC_V5PLUS_BITS		(MFC_V5_BIT | MFC_V6_BIT | MFC_V7_BIT | \
+-					MFC_V8_BIT | MFC_V10_BIT | MFC_V12_BIT)
++					MFC_V8_BIT | MFC_V10_BIT | MFC_V11_BIT | \
++					MFC_V12_BIT)
+ #define MFC_V6PLUS_BITS		(MFC_V6_BIT | MFC_V7_BIT | MFC_V8_BIT | \
+-					MFC_V10_BIT | MFC_V12_BIT)
++					MFC_V10_BIT | MFC_V11_BIT | MFC_V12_BIT)
+ #define MFC_V7PLUS_BITS		(MFC_V7_BIT | MFC_V8_BIT | MFC_V10_BIT | \
+-					MFC_V12_BIT)
++					MFC_V11_BIT | MFC_V12_BIT)
+ 
+-#define MFC_V10PLUS_BITS	(MFC_V10_BIT | MFC_V12_BIT)
++#define MFC_V10PLUS_BITS	(MFC_V10_BIT | MFC_V11_BIT | MFC_V12_BIT)
+ 
+ #endif /* S5P_MFC_COMMON_H_ */
+diff --git a/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_ctrl.c b/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_ctrl.c
+index 625d77b2b..42abb8140 100644
+--- a/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_ctrl.c
++++ b/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_ctrl.c
+@@ -226,6 +226,7 @@ int s5p_mfc_init_hw(struct s5p_mfc_dev *dev)
+ 	ret = s5p_mfc_reset(dev);
+ 	if (ret) {
+ 		mfc_err("Failed to reset MFC - timeout\n");
++		s5p_mfc_clock_off(dev);
+ 		return ret;
+ 	}
+ 	mfc_debug(2, "Done MFC reset..\n");
+@@ -249,6 +250,8 @@ int s5p_mfc_init_hw(struct s5p_mfc_dev *dev)
+ 	if (s5p_mfc_wait_for_done_dev(dev, S5P_MFC_R2H_CMD_FW_STATUS_RET)) {
+ 		mfc_err("Failed to load firmware\n");
+ 		s5p_mfc_reset(dev);
++		dev->risc_on = 0;
++		s5p_mfc_clean_dev_int_flags(dev);
+ 		s5p_mfc_clock_off(dev);
+ 		return -EIO;
+ 	}
+@@ -258,6 +261,8 @@ int s5p_mfc_init_hw(struct s5p_mfc_dev *dev)
+ 	if (ret) {
+ 		mfc_err("Failed to send command to MFC - timeout\n");
+ 		s5p_mfc_reset(dev);
++		dev->risc_on = 0;
++		s5p_mfc_clean_dev_int_flags(dev);
+ 		s5p_mfc_clock_off(dev);
+ 		return ret;
+ 	}
+@@ -265,6 +270,8 @@ int s5p_mfc_init_hw(struct s5p_mfc_dev *dev)
+ 	if (s5p_mfc_wait_for_done_dev(dev, S5P_MFC_R2H_CMD_SYS_INIT_RET)) {
+ 		mfc_err("Failed to init hardware\n");
+ 		s5p_mfc_reset(dev);
++		dev->risc_on = 0;
++		s5p_mfc_clean_dev_int_flags(dev);
+ 		s5p_mfc_clock_off(dev);
+ 		return -EIO;
+ 	}
+@@ -275,6 +282,8 @@ int s5p_mfc_init_hw(struct s5p_mfc_dev *dev)
+ 		mfc_err("Failed to init firmware - error: %d int: %d\n",
+ 						dev->int_err, dev->int_type);
+ 		s5p_mfc_reset(dev);
++		dev->risc_on = 0;
++		s5p_mfc_clean_dev_int_flags(dev);
+ 		s5p_mfc_clock_off(dev);
+ 		return -EIO;
+ 	}
+@@ -285,6 +294,30 @@ int s5p_mfc_init_hw(struct s5p_mfc_dev *dev)
+ 
+ 	mfc_debug(2, "MFC F/W version : %02xyy, %02xmm, %02xdd\n",
+ 		(ver >> 16) & 0xFF, (ver >> 8) & 0xFF, ver & 0xFF);
++
++	if (IS_MFCV11(dev)) {
++		u32 info = (ver >> 24) & 0xFF;
++		u32 mfc_ver;
++
++		dev->fw_date = ver & MFC_FW_VERSION_DATE_MASK;
++		dev_info(&dev->plat_dev->dev,
++			 "MFC v%x.%x, F/W: %02xyy, %02xmm, %02xdd (%c)\n",
++			 (MFC_HW_VERSION_V11 >> 8) & 0xFF,
++			 MFC_HW_VERSION_V11 & 0xFF,
++			 (ver >> 16) & 0xFF, (ver >> 8) & 0xFF, ver & 0xFF,
++			 (info == 'D' || info == 'E') ? info : 'N');
++
++		mfc_ver = mfc_read(dev, S5P_FIMV_MFC_VERSION_V11);
++		if (mfc_ver != MFC_HW_VERSION_V11) {
++			mfc_err("Invalid F/W version(0x%x) for MFC H/W(0x%x)\n",
++				mfc_ver, MFC_HW_VERSION_V11);
++			s5p_mfc_reset(dev);
++			dev->risc_on = 0;
++			s5p_mfc_clean_dev_int_flags(dev);
++			s5p_mfc_clock_off(dev);
++			return -EIO;
++		}
++	}
+ 	s5p_mfc_clock_off(dev);
+ 	mfc_debug_leave();
+ 	return 0;
+@@ -338,6 +371,8 @@ static int s5p_mfc_v8_wait_wakeup(struct s5p_mfc_dev *dev)
+ 	/* Release reset signal to the RISC */
+ 	dev->risc_on = 1;
+ 	mfc_write(dev, 0x1, S5P_FIMV_RISC_ON_V6);
++	if (IS_MFCV10_PLUS(dev))
++		mfc_write(dev, 0x0, S5P_FIMV_MFC_CLOCK_OFF_V10);
+ 
+ 	if (s5p_mfc_wait_for_done_dev(dev, S5P_MFC_R2H_CMD_FW_STATUS_RET)) {
+ 		mfc_err("Failed to reset MFCV8\n");
+@@ -372,6 +407,8 @@ static int s5p_mfc_wait_wakeup(struct s5p_mfc_dev *dev)
+ 	if (IS_MFCV6_PLUS(dev)) {
+ 		dev->risc_on = 1;
+ 		mfc_write(dev, 0x1, S5P_FIMV_RISC_ON_V6);
++		if (IS_MFCV10_PLUS(dev))
++			mfc_write(dev, 0x0, S5P_FIMV_MFC_CLOCK_OFF_V10);
+ 	} else {
+ 		mfc_write(dev, 0x3ff, S5P_FIMV_SW_RESET);
+ 	}
+diff --git a/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_dec.c b/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_dec.c
+index afd28beab..ddfe14032 100644
+--- a/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_dec.c
++++ b/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_dec.c
+@@ -176,6 +176,14 @@ static const struct s5p_mfc_fmt formats[] = {
+ 
+ #define NUM_FORMATS ARRAY_SIZE(formats)
+ 
++/* First MFC v11 bring-up: H.264 8-bit decode to NV12M/NV21M only. */
++static bool s5p_mfc_v11_fmt_supported(u32 fourcc, unsigned int type)
++{
++	if (type == MFC_FMT_DEC)
++		return fourcc == V4L2_PIX_FMT_H264;
++	return fourcc == V4L2_PIX_FMT_NV12M || fourcc == V4L2_PIX_FMT_NV21M;
++}
++
+ /* Find selected format description */
+ static const struct s5p_mfc_fmt *find_format(struct v4l2_format *f, unsigned int t)
+ {
+@@ -319,6 +327,10 @@ static int vidioc_enum_fmt(struct file *file, struct v4l2_fmtdesc *f,
+ 			continue;
+ 		else if ((dev->variant->version_bit & formats[i].versions) == 0)
+ 			continue;
++		else if (IS_MFCV11(dev) &&
++			 !s5p_mfc_v11_fmt_supported(formats[i].fourcc,
++						    formats[i].type))
++			continue;
+ 
+ 		if (j == f->index)
+ 			break;
+@@ -423,6 +435,11 @@ static int vidioc_try_fmt(struct file *file, void *priv, struct v4l2_format *f)
+ 			mfc_err("Unsupported format by this MFC version.\n");
+ 			return -EINVAL;
+ 		}
++		if (IS_MFCV11(dev) &&
++		    !s5p_mfc_v11_fmt_supported(fmt->fourcc, fmt->type)) {
++			mfc_err("Unsupported format on MFC v11.\n");
++			return -EINVAL;
++		}
+ 	} else if (f->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE) {
+ 		fmt = find_format(f, MFC_FMT_RAW);
+ 		if (!fmt) {
+@@ -433,6 +450,11 @@ static int vidioc_try_fmt(struct file *file, void *priv, struct v4l2_format *f)
+ 			mfc_err("Unsupported format by this MFC version.\n");
+ 			return -EINVAL;
+ 		}
++		if (IS_MFCV11(dev) &&
++		    !s5p_mfc_v11_fmt_supported(fmt->fourcc, fmt->type)) {
++			mfc_err("Unsupported format on MFC v11.\n");
++			return -EINVAL;
++		}
+ 	}
+ 
+ 	return 0;
+@@ -471,11 +493,14 @@ static int vidioc_s_fmt(struct file *file, void *priv, struct v4l2_format *f)
+ 		pix_mp->width = 0;
+ 		if (pix_mp->plane_fmt[0].sizeimage == 0)
+ 			pix_mp->plane_fmt[0].sizeimage = ctx->dec_src_buf_size =
+-								DEF_CPB_SIZE;
++				IS_MFCV11(dev) ? DEF_CPB_SIZE_V11 : DEF_CPB_SIZE;
+ 		else if (pix_mp->plane_fmt[0].sizeimage > buf_size->cpb)
+-			ctx->dec_src_buf_size = buf_size->cpb;
++			pix_mp->plane_fmt[0].sizeimage = ctx->dec_src_buf_size =
++								buf_size->cpb;
+ 		else
+-			ctx->dec_src_buf_size = pix_mp->plane_fmt[0].sizeimage;
++			pix_mp->plane_fmt[0].sizeimage = ctx->dec_src_buf_size =
++				ALIGN(pix_mp->plane_fmt[0].sizeimage,
++				      IS_MFCV11(dev) ? MFC_CPB_ALIGN_V11 : 1);
+ 		pix_mp->plane_fmt[0].bytesperline = 0;
+ 		ctx->state = MFCINST_INIT;
+ 		ret = 0;
+diff --git a/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_opr_v6.c b/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_opr_v6.c
+index 98f8292b3..ad0be2a2a 100644
+--- a/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_opr_v6.c
++++ b/drivers/media/platform/samsung/s5p-mfc/s5p_mfc_opr_v6.c
+@@ -521,7 +521,7 @@ static void s5p_mfc_dec_calc_dpb_size_v6(struct s5p_mfc_ctx *ctx)
+ 
+ 	if (ctx->codec_mode == S5P_MFC_CODEC_H264_DEC ||
+ 			ctx->codec_mode == S5P_MFC_CODEC_H264_MVC_DEC) {
+-		if (IS_MFCV12(dev))
++		if (IS_MFCV12(dev) || IS_MFCV11(dev))
+ 			ctx->mv_size = S5P_MFC_DEC_MV_SIZE(ctx->img_width, ctx->img_height, 1024);
+ 		else if (IS_MFCV10_PLUS(dev))
+ 			ctx->mv_size = S5P_MFC_DEC_MV_SIZE(ctx->img_width, ctx->img_height, 512);
+@@ -596,7 +596,11 @@ static int s5p_mfc_set_dec_stream_buffer_v6(struct s5p_mfc_ctx *ctx,
+ 		ctx->inst_no, buf_addr, strm_size, strm_size);
+ 	writel(strm_size, mfc_regs->d_stream_data_size);
+ 	writel(buf_addr, mfc_regs->d_cpb_buffer_addr);
+-	writel(buf_size->cpb, mfc_regs->d_cpb_buffer_size);
++	if (IS_MFCV11(dev))
++		writel(ALIGN(ctx->dec_src_buf_size, MFC_CPB_ALIGN_V11),
++		       mfc_regs->d_cpb_buffer_size);
++	else
++		writel(buf_size->cpb, mfc_regs->d_cpb_buffer_size);
+ 	writel(start_num_byte, mfc_regs->d_cpb_buffer_offset);
+ 
+ 	mfc_debug_leave();
+-- 
+2.98.0
+
