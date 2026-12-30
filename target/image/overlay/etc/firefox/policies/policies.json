@@ -1,13 +1,53 @@
 {
   "policies": {
     "DisableTelemetry": true,
+    "DisableFirefoxStudies": true,
+    "DisablePocket": true,
     "Preferences": {
-      "media.av1.enabled": {"Value": false, "Status": "default"},
-      "media.mediasource.webm.enabled": {"Value": false, "Status": "default"},
-      "media.mediasource.vp9.enabled": {"Value": false, "Status": "default"},
-      "gfx.webrender.all": {"Value": true, "Status": "default"},
-      "gfx.x11-egl.force-enabled": {"Value": true, "Status": "default"},
-      "layers.acceleration.force-enabled": {"Value": true, "Status": "default"}
+      "media.av1.enabled": {
+        "Value": false,
+        "Status": "default"
+      },
+      "media.mediasource.webm.enabled": {
+        "Value": false,
+        "Status": "default"
+      },
+      "media.mediasource.vp9.enabled": {
+        "Value": false,
+        "Status": "default"
+      },
+      "gfx.webrender.all": {
+        "Value": false,
+        "Status": "default"
+      },
+      "gfx.webrender.software": {
+        "Value": true,
+        "Status": "default"
+      },
+      "gfx.x11-egl.force-enabled": {
+        "Value": false,
+        "Status": "default"
+      },
+      "layers.acceleration.force-enabled": {
+        "Value": false,
+        "Status": "default"
+      },
+      "dom.ipc.processCount": {
+        "Value": 2,
+        "Status": "default"
+      },
+      "dom.ipc.processCount.webIsolated": {
+        "Value": 1,
+        "Status": "default"
+      },
+      "browser.cache.disk.capacity": {
+        "Value": 262144,
+        "Status": "default"
+      },
+      "browser.tabs.unloadOnLowMemory": {
+        "Value": true,
+        "Status": "default"
+      }
     }
   }
 }
