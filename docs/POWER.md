@@ -1,9 +1,13 @@
 # POWER.md — Energia, bateria, térmica e suspensão
 
 > **Estado atual:** a térmica funciona, o medidor de bateria é lido (somente
-> leitura), o DVFS de CPU e GPU funciona no chip previsto, e o carregador e a
-> suspensão **não** têm driver. Onde este documento divergir de
-> [PROGRESS.md](PROGRESS.md), vale o estado atual.
+> leitura), o DVFS de CPU e GPU funciona no chip previsto, o carregador
+> S2MU004 tem driver (`wisdom-charger`: limite de corrente, boost OTG 5 V e
+> sink PD; ver [P200.md](P200.md) §USB), e a suspensão **não** tem suporte.
+> As passagens sobre "carregador sem driver" e sobre o swap abaixo são
+> históricas; o swap do SM-P200 é o zram descrito em `wisdom-rootfs`
+> (`docs/DAILY-USE.md`). Onde este documento divergir de [P200.md](P200.md) ou
+> de [PROGRESS.md](PROGRESS.md), vale o documento mais recente.
 
 ## 1. PMIC S2MPU08 (I²C 0x00 no `speedy` @ `0x11CE0000`) `[CONFIRMADO]`
 
@@ -45,6 +49,10 @@ do medidor. Ele **não escreve** no medidor nem no carregador. O driver da base
 cópia do driver do T510.
 
 ### 2.2 Carregador
+
+> Atualização (fork SM-P200): existe o driver `wisdom-charger` com carga,
+> limite de corrente, boost OTG e handshake PD sink — ver
+> [P200.md](P200.md) §USB. O texto abaixo é o estado do port original.
 
 **Não há driver.** O `wisdom-battery` não ajusta corrente, tensão ou limite de
 carga. O que vale é o que o S-Boot deixou configurado. `[CONFIRMADO]` Na USB do

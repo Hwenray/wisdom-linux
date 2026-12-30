@@ -68,8 +68,12 @@ The evidence for each line is in [docs/DRIVER-STATUS.md](docs/DRIVER-STATUS.md).
 
 ## What is missing
 
-- **Hardware video decoding.** The MFC has no usable driver, so video runs in
-  software and Firefox is limited to H.264.
+- **Hardware video decoding** is decode-only and opt-in (see
+  [docs/P200.md](docs/P200.md)): the MFC v11.2 driver decodes H.264 and 8-bit
+  HEVC through V4L2 mem2mem, bit-identical to software, but only in the
+  opt-in `exynos7885-wisdom-mfc.dtb` boot image. No encoder, no 10-bit HEVC.
+  Browsers cannot use it (Firefox only speaks VA-API), so web video stays
+  software H.264; the hardware path is `mpv --hwdec=v4l2m2m-copy`.
 - **Suspend.** Nothing suspends the tablet yet. Taking CPU7 offline does not
   bring it back, which also rules out kexec for now.
 - **Firefox corners.** WebRender on the Mali-G71 leaves a checkered pattern in
