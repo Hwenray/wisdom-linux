@@ -1,4 +1,4 @@
-From d4848382d4e11e95a7644bdc1d7806db7d3e9965 Mon Sep 17 00:00:00 2001
+From 08a8a7294f1a14bf5b266029c9844b0727f2a5e9 Mon Sep 17 00:00:00 2001
 From: Hwenray <hwenray@outlook.com>
 Date: Mon, 28 Dec 2026 17:44:02 +0800
 Subject: [PATCH] media: s5p-mfc: add support for MFC v11
@@ -18,9 +18,12 @@ the IRQ only after the hardware ops are ready.
 
 The v11 firmware rejects buffers below RISC_BASE_ADDRESS with error 0x37
 ("Interrupt Error: 00000037").  CMA allocates first-fit, so a VB2 buffer
-requested after probe can land in a free CMA hole below mem_base.  Keep all
+requested after probe can land in a free CMA hole below mem_base.  Keep
 CMA holes below mem_base busy with never-used allocations so stream, DPB
-and MV buffers always stay above the firmware base.
+and MV buffers always stay above the firmware base.  The guarded total is
+capped at one pool size: when the pool itself lands high in RAM, almost
+all free memory sits below mem_base, and an unbounded loop would swallow
+about 1.5 GiB in 4 KiB pieces at boot.
 
 Decode support covers H.264 and HEVC 8-bit Main to NV12M/NV21M. HEVC follows
 the vendor v11.2 DPB/MV setup: D_DEC_OPTIONS conceal/parallel/realloc/
@@ -39,16 +42,17 @@ streams bit-identically to software; hevc_v4l2m2m decodes 640x360 8-bit Main
 streams (with and without B-frames) bit-identically, without kernel errors.
 
 ---
+
  .../devicetree/bindings/media/samsung,s5p-mfc.yaml |   1 +
- .../media/platform/samsung/s5p-mfc/regs-mfc-v11.h  |  75 ++++++++++
- drivers/media/platform/samsung/s5p-mfc/s5p_mfc.c   | 160 ++++++++++++++++++---
+ .../media/platform/samsung/s5p-mfc/regs-mfc-v11.h  |  75 +++++++++
+ drivers/media/platform/samsung/s5p-mfc/s5p_mfc.c   | 175 ++++++++++++++++++---
  .../platform/samsung/s5p-mfc/s5p_mfc_cmd_v6.c      |   6 +
- .../platform/samsung/s5p-mfc/s5p_mfc_common.h      |  16 ++-
+ .../platform/samsung/s5p-mfc/s5p_mfc_common.h      |  16 +-
  .../media/platform/samsung/s5p-mfc/s5p_mfc_ctrl.c  |  37 +++++
- .../media/platform/samsung/s5p-mfc/s5p_mfc_dec.c   |  34 ++++-
+ .../media/platform/samsung/s5p-mfc/s5p_mfc_dec.c   |  34 +++-
  .../media/platform/samsung/s5p-mfc/s5p_mfc_opr.h   |   2 +
- .../platform/samsung/s5p-mfc/s5p_mfc_opr_v6.c      |  84 ++++++++++-
- 9 files changed, 383 insertions(+), 32 deletions(-)
+ .../platform/samsung/s5p-mfc/s5p_mfc_opr_v6.c      |  84 +++++++++-
+ 9 files changed, 398 insertions(+), 32 deletions(-)
 
 diff --git a/Documentation/devicetree/bindings/media/samsung,s5p-mfc.yaml b/Documentation/devicetree/bindings/media/samsung,s5p-mfc.yaml
 index b46cc7807..a0890edb5 100644
@@ -144,7 +148,7 @@ index 000000000..462254a1d
 +
 +#endif /* _REGS_MFC_V11_H */
 diff --git a/drivers/media/platform/samsung/s5p-mfc/s5p_mfc.c b/drivers/media/platform/samsung/s5p-mfc/s5p_mfc.c
-index 510b1dd8c..9836c7750 100644
+index 510b1dd8c..776647c55 100644
 --- a/drivers/media/platform/samsung/s5p-mfc/s5p_mfc.c
 +++ b/drivers/media/platform/samsung/s5p-mfc/s5p_mfc.c
 @@ -385,6 +385,15 @@ static void s5p_mfc_handle_frame(struct s5p_mfc_ctx *ctx,
@@ -181,7 +185,7 @@ index 510b1dd8c..9836c7750 100644
  				!list_empty(&ctx->src_queue)) {
  			struct s5p_mfc_buf *src_buf;
  
-@@ -1215,6 +1227,67 @@ static void s5p_mfc_unconfigure_2port_memory(struct s5p_mfc_dev *mfc_dev)
+@@ -1215,6 +1227,82 @@ static void s5p_mfc_unconfigure_2port_memory(struct s5p_mfc_dev *mfc_dev)
  	vb2_dma_contig_clear_max_seg_size(mfc_dev->mem_dev[BANK_R_CTX]);
  }
  
@@ -195,19 +199,33 @@ index 510b1dd8c..9836c7750 100644
 +/*
 + * The v11 firmware rejects buffers located below RISC_BASE_ADDRESS with
 + * "Interrupt Error: 00000037".  CMA allocates first-fit, so a VB2 buffer
-+ * requested later can land in a free CMA hole below mem_base.  Fill every
-+ * such hole with never-used allocations so that the stream, DPB and MV
-+ * buffers always end up above mem_base.
++ * requested later can land in a free CMA hole below mem_base.  Fill such
++ * holes with never-used allocations so that the stream, DPB and MV buffers
++ * end up above mem_base.
++ *
++ * The total is capped at one pool size (mem_size).  When the 8 MiB pool
++ * itself lands high in RAM, almost all free memory is below mem_base; the
++ * original unbounded loop then kept allocating the same size forever and
++ * swallowed ~1.5 GiB in 4 KiB pieces at boot (392k coherent buffers, the
++ * SM-P200 "missing 1.3 GB").
 + */
 +static int s5p_mfc_guard_cma_below_base(struct s5p_mfc_dev *mfc_dev)
 +{
 +	struct device *dev = &mfc_dev->plat_dev->dev;
 +	size_t size = mfc_dev->mem_size;
++	size_t budget = mfc_dev->mem_size;
 +
 +	while (size >= PAGE_SIZE) {
 +		struct s5p_mfc_guard_buf *g;
 +		dma_addr_t dma;
 +		void *virt;
++
++		if (!budget)
++			break;
++		while (size > budget)
++			size >>= 1;
++		if (size < PAGE_SIZE)
++			break;
 +
 +		virt = dma_alloc_coherent(dev, size, &dma, GFP_KERNEL);
 +		if (!virt) {
@@ -230,6 +248,7 @@ index 510b1dd8c..9836c7750 100644
 +		list_add_tail(&g->list, &mfc_dev->guard_bufs);
 +		dev_dbg(dev, "reserved %zu bytes at %pad below RISC base\n",
 +			size, &dma);
++		budget -= size;
 +	}
 +	return 0;
 +}
@@ -249,7 +268,7 @@ index 510b1dd8c..9836c7750 100644
  static int s5p_mfc_configure_common_memory(struct s5p_mfc_dev *mfc_dev)
  {
  	struct device *dev = &mfc_dev->plat_dev->dev;
-@@ -1254,6 +1327,17 @@ static int s5p_mfc_configure_common_memory(struct s5p_mfc_dev *mfc_dev)
+@@ -1254,6 +1342,17 @@ static int s5p_mfc_configure_common_memory(struct s5p_mfc_dev *mfc_dev)
  		mfc_dev->dma_base[BANK_R_CTX] += offset;
  	}
  
@@ -267,7 +286,7 @@ index 510b1dd8c..9836c7750 100644
  	/* Firmware allocation cannot fail in this case */
  	s5p_mfc_alloc_firmware(mfc_dev);
  
-@@ -1270,6 +1354,7 @@ static void s5p_mfc_unconfigure_common_memory(struct s5p_mfc_dev *mfc_dev)
+@@ -1270,6 +1369,7 @@ static void s5p_mfc_unconfigure_common_memory(struct s5p_mfc_dev *mfc_dev)
  {
  	struct device *dev = &mfc_dev->plat_dev->dev;
  
@@ -275,7 +294,7 @@ index 510b1dd8c..9836c7750 100644
  	dma_free_coherent(dev, mfc_dev->mem_size, mfc_dev->mem_virt,
  			  mfc_dev->mem_base);
  	bitmap_free(mfc_dev->mem_bitmap);
-@@ -1318,6 +1403,7 @@ static int s5p_mfc_probe(struct platform_device *pdev)
+@@ -1318,6 +1418,7 @@ static int s5p_mfc_probe(struct platform_device *pdev)
  	}
  
  	dev->variant = of_device_get_match_data(&pdev->dev);
@@ -283,7 +302,7 @@ index 510b1dd8c..9836c7750 100644
  	if (!dev->variant) {
  		dev_err(&pdev->dev, "Failed to get device MFC hardware variant information\n");
  		return -ENOENT;
-@@ -1327,17 +1413,6 @@ static int s5p_mfc_probe(struct platform_device *pdev)
+@@ -1327,17 +1428,6 @@ static int s5p_mfc_probe(struct platform_device *pdev)
  	if (IS_ERR(dev->regs_base))
  		return PTR_ERR(dev->regs_base);
  
@@ -301,7 +320,7 @@ index 510b1dd8c..9836c7750 100644
  	ret = s5p_mfc_configure_dma_memory(dev);
  	if (ret < 0) {
  		dev_err(&pdev->dev, "failed to configure DMA memory\n");
-@@ -1410,6 +1485,18 @@ static int s5p_mfc_probe(struct platform_device *pdev)
+@@ -1410,6 +1500,18 @@ static int s5p_mfc_probe(struct platform_device *pdev)
  	s5p_mfc_init_hw_cmds(dev);
  	s5p_mfc_init_regs(dev);
  
@@ -320,7 +339,7 @@ index 510b1dd8c..9836c7750 100644
  	/* Register decoder and encoder */
  	ret = video_register_device(dev->vfd_dec, VFL_TYPE_VIDEO, 0);
  	if (ret) {
-@@ -1419,13 +1506,19 @@ static int s5p_mfc_probe(struct platform_device *pdev)
+@@ -1419,13 +1521,19 @@ static int s5p_mfc_probe(struct platform_device *pdev)
  	v4l2_info(&dev->v4l2_dev,
  		  "decoder registered as /dev/video%d\n", dev->vfd_dec->num);
  
@@ -346,7 +365,7 @@ index 510b1dd8c..9836c7750 100644
  
  	pr_debug("%s--\n", __func__);
  	return 0;
-@@ -1435,7 +1528,8 @@ static int s5p_mfc_probe(struct platform_device *pdev)
+@@ -1435,7 +1543,8 @@ static int s5p_mfc_probe(struct platform_device *pdev)
  	video_unregister_device(dev->vfd_dec);
  	dev->vfd_dec = NULL;
  err_dec_reg:
@@ -356,7 +375,7 @@ index 510b1dd8c..9836c7750 100644
  err_enc_alloc:
  	video_device_release(dev->vfd_dec);
  err_dec_alloc:
-@@ -1680,6 +1774,31 @@ static const struct s5p_mfc_variant mfc_drvdata_v10 = {
+@@ -1680,6 +1789,31 @@ static const struct s5p_mfc_variant mfc_drvdata_v10 = {
  	.fw_name[0]     = "s5p-mfc-v10.fw",
  };
  
@@ -388,7 +407,7 @@ index 510b1dd8c..9836c7750 100644
  static struct s5p_mfc_buf_size_v6 mfc_buf_size_v12 = {
  	.dev_ctx        = MFC_CTX_BUF_SIZE_V12,
  	.h264_dec_ctx   = MFC_H264_DEC_CTX_BUF_SIZE_V12,
-@@ -1727,6 +1846,9 @@ static const struct of_device_id exynos_mfc_match[] = {
+@@ -1727,6 +1861,9 @@ static const struct of_device_id exynos_mfc_match[] = {
  	}, {
  		.compatible = "samsung,mfc-v10",
  		.data = &mfc_drvdata_v10,
@@ -825,6 +844,6 @@ index 98f8292b3..2825c1111 100644
  
  	/* encoder registers */
  	R(e_padding_ctrl, S5P_FIMV_E_PADDING_CTRL_V8);
+
 -- 
 2.43.0
-
