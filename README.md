@@ -58,7 +58,7 @@ The original upstream documentation and install procedure still apply; start at
 | S Pen | position, pressure and hover work on the SM-P200; the SM-P205 unit's digitizer was partly dead |
 | Wi-Fi 2.4 GHz and Bluetooth 5.0 | work |
 | Speaker, microphone | work; the speaker runs at reduced power |
-| Cameras | raw frames only, no ISP |
+| Cameras | raw 10-bit Bayer at native size (2592x1944 front, 3264x2448 rear); no ISP |
 | Accelerometer, light sensor | work; light readings are not confirmed |
 | Battery gauge | read-only driver |
 | Thermal | works; 76 °C throttle, 115 °C shutdown |
@@ -68,12 +68,13 @@ The evidence for each line is in [docs/DRIVER-STATUS.md](docs/DRIVER-STATUS.md).
 
 ## What is missing
 
-- **Hardware video decoding** is decode-only and opt-in (see
-  [docs/P200.md](docs/P200.md)): the MFC v11.2 driver decodes H.264 and 8-bit
-  HEVC through V4L2 mem2mem, bit-identical to software, but only in the
-  opt-in `exynos7885-wisdom-mfc.dtb` boot image. No encoder, no 10-bit HEVC.
-  Browsers cannot use it (Firefox only speaks VA-API), so web video stays
-  software H.264; the hardware path is `mpv --hwdec=v4l2m2m-copy`.
+- **Hardware video decoding** is decode-only (see [docs/P200.md](docs/P200.md)):
+  the MFC v11.2 driver decodes H.264 and 8-bit HEVC through V4L2 mem2mem,
+  bit-identical to software, and is enabled in the default
+  `exynos7885-wisdom-sd.dtb`. No encoder, no 10-bit HEVC. Browsers stay on
+  software H.264 (Firefox 162 carries v4l2m2m code but does not use it
+  here); the working hardware paths are `mpv --hwdec=v4l2m2m-copy`,
+  `ffmpeg -c:v h264_v4l2m2m` and the `bili` wrapper in wisdom-rootfs.
 - **Suspend.** Nothing suspends the tablet yet. Taking CPU7 offline does not
   bring it back, which also rules out kexec for now.
 - **Firefox corners.** WebRender on the Mali-G71 leaves a checkered pattern in
