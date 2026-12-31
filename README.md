@@ -59,7 +59,7 @@ The original upstream documentation and install procedure still apply; start at
 | Wi-Fi 2.4 GHz and Bluetooth 5.0 | work |
 | Speaker, microphone | work; the speaker runs at reduced power |
 | Cameras | raw 10-bit Bayer at native size (2592x1944 front, 3264x2448 rear); no ISP |
-| Accelerometer, light sensor | work; light readings are not confirmed |
+| Accelerometer, light sensor | work; light sensor (VEML3328) reads lux (~40–80 at desk) and drives Phosh 0.59 auto-brightness through iio-sensor-proxy 3.9; see wisdom-rootfs `docs/DAILY-USE.md` §14 |
 | Battery gauge | read-only driver |
 | Thermal | works; 76 °C throttle, 115 °C shutdown |
 | Touch | works on the SM-P200; not validated on the SM-P205 unit's damaged panel |
