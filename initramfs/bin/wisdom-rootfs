@@ -39,7 +39,23 @@ if [ -z "$dev" ]; then
 fi
 [ -n "$dev" ] || no "no partition with a system"
 mkdir -p /newroot
-mount -o ro,noatime "$dev" /newroot || no "cannot mount $dev"
+# The eMMC was set read-only above. A system partition is the one exception
+# (the udev rule below allows it too): an unclean shutdown leaves its ext4
+# journal needing recovery, and the kernel refuses a read-only mount of a
+# dirty ext4 ("recovery required on readonly filesystem"), which is not a
+# reason to stop at the diagnostic screen. Let this partition be written so
+# the journal can replay, then hand it over read-only as before; the running
+# system remounts it read-write and checks it in its own time.
+disk=${dev##*/}; disk=${disk%p*}
+if [ "$(cat "/sys/class/block/$disk/device/type" 2>/dev/null)" = MMC ]; then
+	blockdev --setrw "/dev/$disk" 2>/dev/null
+	blockdev --setrw "$dev" 2>/dev/null
+fi
+if ! mount -o ro,noatime "$dev" /newroot; then
+	log "read-only mount of $dev failed, replaying its journal"
+	mount -o rw,noatime "$dev" /newroot || no "cannot mount $dev"
+	mount -o remount,ro /newroot || log "could not remount $dev read-only"
+fi
 [ -x /newroot/sbin/init ] || [ -L /newroot/sbin/init ] || { umount /newroot; no "no init on $dev"; }
 
 # Units of the Raspberry Pi image that expect Pi hardware, rewrite the card's

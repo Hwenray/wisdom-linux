@@ -31,6 +31,21 @@ while [ $n -lt 15 ]; do
 	ls /dev/mmcblk*p* >/dev/null 2>&1 && [ -e /dev/ttyGS0 ] && break
 	sleep 1; n=$((n + 1))
 done
+# The eMMC can fail to come up on the first try after an unclean reset or a
+# power loss (the dwmmc probe gives up). Rebinding the controller retries it;
+# this only runs before anything has been mounted.
+if ! ls /dev/mmcblk*p* >/dev/null 2>&1 && [ -e /sys/bus/platform/devices/13500000.mmc ]; then
+	log "no MMC partitions yet, retrying the eMMC controller"
+	d=/sys/bus/platform/drivers/dwmmc_exynos
+	echo 13500000.mmc > "$d/unbind" 2>/dev/null
+	sleep 1
+	echo 13500000.mmc > "$d/bind" 2>/dev/null
+	n=0
+	while [ $n -lt 10 ]; do
+		ls /dev/mmcblk*p* >/dev/null 2>&1 && break
+		sleep 1; n=$((n + 1))
+	done
+fi
 wisdom-ro
 wisdom-diag > /run/diag.txt 2>&1
 while read -r line; do log "$line"; done < /run/diag.txt
