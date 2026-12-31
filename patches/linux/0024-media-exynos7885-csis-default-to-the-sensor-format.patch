@@ -1,0 +1,102 @@
+From: Hwenray <hwenray@outlook.com>
+Date: Thu, 31 Dec 2026 15:49:00 +0800
+Subject: [PATCH] media: exynos7885-csis: follow the sensor active format
+
+The probe-time default of 640x480 never matches the sensor active mode
+(S5K5E9 2592x1944, S5K4HA 3264x2448), so csis_check_sensor_format()
+returned -EPIPE on STREAMON ("Broken pipe") for every application that
+did not call S_FMT with the exact native size first; v4l2-ctl without
+--set-fmt-video and qv4l2 both failed that way.
+
+The CSIS DMA copies the sensor active frame unchanged, so query the
+sensor active format in G_FMT, TRY_FMT/S_FMT and queue_setup and adopt
+it: the video node now defaults to the native resolution and clamps any
+requested size to it. Raw 10-bit Bayer frames stream at 2592x1944
+(front) and 3264x2448 (rear) with the default format.
+
+Signed-off-by: Hwenray <hwenray@outlook.com>
+---
+ drivers/media/platform/samsung/exynos7885-csis/exynos7885-csis.c | 47 ++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 46 insertions(+), 1 deletions(-)
+
+diff --git a/drivers/media/platform/samsung/exynos7885-csis/exynos7885-csis.c b/drivers/media/platform/samsung/exynos7885-csis/exynos7885-csis.c
+index 489aa733d..1e0490541 100644
+--- a/drivers/media/platform/samsung/exynos7885-csis/exynos7885-csis.c
++++ b/drivers/media/platform/samsung/exynos7885-csis/exynos7885-csis.c
+@@ -431,6 +431,7 @@ static int csis_queue_setup(struct vb2_queue *vq, unsigned int *nbuffers,
+ {
+ 	struct csis *csis = vb2_get_drv_priv(vq);
+ 
++	csis_follow_sensor(csis);
+ 	if (*nplanes)
+ 		return sizes[0] < csis->pix.sizeimage ? -EINVAL : 0;
+ 	*nplanes = 1;
+@@ -640,13 +641,57 @@ static int csis_g_fmt(struct file *file, void *priv, struct v4l2_format *f)
+ {
+ 	struct csis *csis = video_drvdata(file);
+ 
++	csis_follow_sensor(csis);
+ 	f->fmt.pix = csis->pix;
+ 	return 0;
+ }
+ 
++/*
++ * The CSIS DMA copies the sensor's active frame unchanged, so the video node
++ * can only stream at the sensor's own resolution. The probe-time default of
++ * 640x480 never matched it and STREAMON failed with -EPIPE ("Broken pipe")
++ * for every application that did not call S_FMT with the exact native size
++ * first. Follow the sensor's active format whenever the queue format is read
++ * or set.
++ */
++static void csis_follow_sensor(struct csis *csis)
++{
++	struct v4l2_subdev_format sfmt;
++	const struct csis_format *cf;
++
++	if (!csis->sensor || !csis->sensor_pad)
++		return;
++	memset(&sfmt, 0, sizeof(sfmt));
++	sfmt.which = V4L2_SUBDEV_FORMAT_ACTIVE;
++	sfmt.pad = csis->sensor_pad->index;
++	if (v4l2_subdev_call(csis->sensor, pad, get_fmt, NULL, &sfmt))
++		return;
++	cf = csis_find_code(sfmt.format.code);
++	if (!cf || !sfmt.format.width || !sfmt.format.height)
++		return;
++	csis->fmt = cf;
++	csis->pix.pixelformat = cf->fourcc;
++	csis->pix.width = sfmt.format.width;
++	csis->pix.height = sfmt.format.height;
++	csis_fill_pix(&csis->pix);
++}
++
+ static int csis_try_fmt(struct file *file, void *priv, struct v4l2_format *f)
+ {
++	struct csis *csis = video_drvdata(file);
++
++	csis_follow_sensor(csis);
+ 	csis_fill_pix(&f->fmt.pix);
++	if (csis->sensor &&
++	    (f->fmt.pix.width != csis->pix.width ||
++	     f->fmt.pix.height != csis->pix.height)) {
++		dev_dbg(csis->dev, "clamping %ux%u to sensor %ux%u\n",
++			f->fmt.pix.width, f->fmt.pix.height,
++			csis->pix.width, csis->pix.height);
++		f->fmt.pix.width = csis->pix.width;
++		f->fmt.pix.height = csis->pix.height;
++		csis_fill_pix(&f->fmt.pix);
++	}
+ 	return 0;
+ }
+ 
+@@ -656,7 +701,7 @@ static int csis_s_fmt(struct file *file, void *priv, struct v4l2_format *f)
+ 
+ 	if (vb2_is_busy(&csis->queue))
+ 		return -EBUSY;
+-	csis_fill_pix(&f->fmt.pix);
++	csis_try_fmt(file, priv, f);
+ 	csis->pix = f->fmt.pix;
+ 	csis->fmt = csis_find_format(csis->pix.pixelformat);
+ 	return 0;
+-- 
+2.51.0
