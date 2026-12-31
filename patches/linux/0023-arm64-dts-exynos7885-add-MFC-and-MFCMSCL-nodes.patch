@@ -1,62 +1,48 @@
 From b7ce9b6c614abbfa1b2dddc2ff21d73bb1f07be9 Mon Sep 17 00:00:00 2001
 From: Hwenray <hwenray@outlook.com>
 Date: Mon, 28 Dec 2026 17:44:03 +0800
-Subject: [PATCH 4/4] arm64: dts: exynos7885: add MFC and MFCMSCL nodes
+Subject: [PATCH 4/4] arm64: dts: exynos7885: add and enable MFC and MFCMSCL
 
 Add the CMU_MFCMSCL clock controller (0x12cb0000), the MFCMSCL power domain
 (0x11c84040) and the MFC v11.2 video codec (0x12c30000, GIC_SPI 197) as
-disabled nodes in exynos7885.dtsi. Leave them disabled in the default
-wisdom-sd profile and provide exynos7885-wisdom-mfc.dts as an opt-in boot DT
-for MFC bring-up: the CMU driver registers clocks only during boot, so these
-cannot be enabled by a late overlay.
+disabled nodes in exynos7885.dtsi, and enable all three in the
+exynos7885-wisdom-sd.dts profile so MFC is part of the default boot device
+tree. The CMU driver registers clocks only during boot, so these cannot be
+enabled by a late overlay.
 
 No IOMMU is attached yet, so the driver uses the coherent CMA pool. The
 MFCMSCL system MMU at 0x12c50000 (GIC_SPI 198) is left for later.
 
 Signed-off-by: Hwenray <hwenray@outlook.com>
 ---
- .../boot/dts/exynos/Makefile                  |  2 ++
- .../boot/dts/exynos/exynos7885-wisdom-mfc.dts | 19 +++++++++++
- arch/arm64/boot/dts/exynos/exynos7885.dtsi    | 34 +++++++++++++++++++
- 3 files changed, 55 insertions(+)
- create mode 100644 arch/arm64/boot/dts/exynos/exynos7885-wisdom-mfc.dts
+ .../boot/dts/exynos/exynos7885-wisdom-sd.dts | 18 ++++++++++++++++++
+ arch/arm64/boot/dts/exynos/exynos7885.dtsi   | 34 ++++++++++++++++++++++++++
+ 2 files changed, 52 insertions(+)
 
-diff --git a/arch/arm64/boot/dts/exynos/Makefile b/arch/arm64/boot/dts/exynos/Makefile
---- a/arch/arm64/boot/dts/exynos/Makefile
-+++ b/arch/arm64/boot/dts/exynos/Makefile
-@@ -13,6 +13,7 @@
- 	exynos7884b-a10.dtb		\
- 	exynos7885-jackpotlte.dtb	\
- 	exynos7885-wisdom.dtb		\
-+	exynos7885-wisdom-mfc.dtb	\
- 	exynos7885-wisdom-sd.dtb	\
- 	exynos7904-t510.dtb		\
- 	exynos7885-xcover4s.dtb		\
-@@ -28,4 +29,5 @@
- 
- # Symbols for overlays that bring up one device at a time
- DTC_FLAGS_exynos7885-wisdom := -@
-+DTC_FLAGS_exynos7885-wisdom-mfc := -@
- DTC_FLAGS_exynos7885-wisdom-sd := -@
-diff --git a/arch/arm64/boot/dts/exynos/exynos7885-wisdom-mfc.dts b/arch/arm64/boot/dts/exynos/exynos7885-wisdom-mfc.dts
-new file mode 100644
-index 000000000..ad8fcd6f9
---- /dev/null
-+++ b/arch/arm64/boot/dts/exynos/exynos7885-wisdom-mfc.dts
-@@ -0,0 +1,19 @@
-+// SPDX-License-Identifier: GPL-2.0
+diff --git a/arch/arm64/boot/dts/exynos/exynos7885-wisdom-sd.dts b/arch/arm64/boot/dts/exynos/exynos7885-wisdom-sd.dts
+index 3f0a1b2..c4d5e6f 100644
+--- a/arch/arm64/boot/dts/exynos/exynos7885-wisdom-sd.dts
++++ b/arch/arm64/boot/dts/exynos/exynos7885-wisdom-sd.dts
+@@ -81,7 +81,25 @@
+ 	sd2_cd: sd2-cd-pins {
+ 		samsung,pins = "gpa0-7";
+ 		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
+ 		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+ 		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
+ 	};
+ };
++
 +/*
-+ * SM-P200 (wisdom): opt-in MFC v11 bring-up only. Enable the power
-+ * domain and CMU in the boot DT, not in a late overlay.
++ * MFC v11.2 video decoder (H.264 and 8-bit HEVC). The CMU and the power
++ * domain have to be enabled in the boot DT: the CMU driver registers its
++ * clocks only at boot, a late overlay cannot do that. There is no IOMMU
++ * yet, so the driver uses the coherent CMA pool.
 + */
-+
-+#include "exynos7885-wisdom-sd.dts"
-+
-+&pd_mfcmscl {
++&cmu_mfcmscl {
 +	status = "okay";
 +};
 +
-+&cmu_mfcmscl {
++&pd_mfcmscl {
 +	status = "okay";
 +};
 +
