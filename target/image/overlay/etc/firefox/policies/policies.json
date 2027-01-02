@@ -63,6 +63,18 @@
       "media.autoplay.default": {
         "Value": 1,
         "Status": "default"
+      },
+      "dom.w3c_touch_events.enabled": {
+        "Value": 1,
+        "Status": "default"
+      },
+      "apz.allow_zooming": {
+        "Value": true,
+        "Status": "default"
+      },
+      "apz.allow_double_tap_zooming": {
+        "Value": true,
+        "Status": "default"
       }
     }
   }
