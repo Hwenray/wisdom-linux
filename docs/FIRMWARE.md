@@ -38,7 +38,7 @@ desenvolvimento):
 | `APBargeIn_AUDIO_SLSI.bin` | 9.184 | `d3fbe79668d9d72e19fac73efd0b189049fa6b1aae20b2271b5078a8394b0c1b` | ABOX (barge-in) | `exynos7885-abox-rproc` |
 | `calliope_dram.bin` | 2.018.400 | `f35ec94146fe476c765f6fc8254be112fc38f0f3d2b821c74c675bb23fed62e5` | ABOX DSP code+data | `exynos7885-abox-rproc` |
 | `calliope_sram.bin` | 28.544 | `df08279adb9f6758ea89a7fe02321c4048a6b6f02389510e92b3a7a465c3fa8d` | ABOX SRAM | `exynos7885-abox-rproc` |
-| `mfc_fw.bin` | 786.660 | `bbdeb79ce68ec509549d6f00701c1d55b0835d371f8403e6a5a7f40bc05f5cb4` | MFC (vídeo) | driver `s5p-mfc` v11 opt-in (decodificação H.264 e HEVC 8-bit validada) |
+| `mfc_fw.bin` | 786.660 | `bbdeb79ce68ec509549d6f00701c1d55b0835d371f8403e6a5a7f40bc05f5cb4` | MFC (vídeo) | driver `s5p-mfc` v11 habilitado no DT padrão do SM-P200 (H.264 e HEVC 8-bit validadas) |
 
 Nota (SM-P200): o `mfc_fw.bin` extraído do `/vendor/firmware` de um SM-P200 tem 778.744 bytes e SHA-256
 `a597fb362b8d5459c311814030d515afa89226563708203fa155cd1875c6522b`. O driver `s5p-mfc` (variante v11) carrega-o como

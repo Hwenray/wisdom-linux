@@ -5,7 +5,7 @@ SM-P200 (codename `wisdom`).*
 
 This is a fork of [jvribeiro98/wisdom-linux](https://github.com/jvribeiro98/wisdom-linux),
 the original SM-P205 port, run as an independent project for the SM-P200. The
-SoC is an Exynos 7904 (Exynos 7885 silicon), with 3 GB of RAM, a 1200 × 1920
+SoC is an Exynos 7885 (called Exynos 7904 in some early notes), with 3 GB of RAM, a 1200 × 1920
 panel, a Mali-G71 MP2, 32 GB of eMMC, a microSD slot and a Samsung SCSC chip
 for Wi-Fi and Bluetooth.
 
@@ -24,9 +24,16 @@ lives in the internal storage; the same image can also boot from a microSD card.
 - Accelerometer mount matrix for the P200 panel orientation.
 - BusyBox 1.38.0-r13 for the initramfs (the previous package is gone) and
   artifact tests that follow the current first-boot device tree.
+- MFC v11.2 hardware video decode enabled in the default device tree
+  (`s5p-mfc-v11.fw`), with the `s5p_mfc_guard_cma_below_base()` unbounded-loop
+  fix that recovered ~1.3 GB of RAM (see [docs/P200.md](docs/P200.md)).
+- `wisdom-light` driver (VEML3328) and `initramfs` recovery of a dirty ext4
+  journal plus eMMC controller probe retry, so an unclean shutdown no longer
+  gets stuck at the "Project Wisdom" diagnostic screen.
 - Notes for the Arch Linux ARM + Phosh rootfs used on the SM-P200 (zram, GTK4
   cairo renderer, LightDM autologin, S Pen calibration) are in
-  [docs/P200.md](docs/P200.md).
+  [docs/P200.md](docs/P200.md); the current userspace status summary is
+  `wisdom-rootfs/docs/DAILY-USE.md` §0.
 
 The original upstream documentation and install procedure still apply; start at
 [docs/TUTORIAL.md](docs/TUTORIAL.md).
@@ -58,7 +65,7 @@ The original upstream documentation and install procedure still apply; start at
 | S Pen | position, pressure and hover work on the SM-P200; the SM-P205 unit's digitizer was partly dead |
 | Wi-Fi 2.4 GHz and Bluetooth 5.0 | work |
 | Speaker, microphone | work; the speaker runs at reduced power |
-| Cameras | raw 10-bit Bayer at native size (2592x1944 front, 3264x2448 rear); no ISP |
+| Cameras | raw 10-bit Bayer at native size (2592x1944 front, 3264x2448 rear); no ISP; `wisdom-camera` in wisdom-rootfs captures JPEG with software demosaic/AE/AWB (~10 fps) |
 | Accelerometer, light sensor | work; light sensor (VEML3328) drives Phosh 0.59 auto-brightness via iio-sensor-proxy 3.9; accelerometer (LIS2DS12) drives Phosh auto-rotation; see wisdom-rootfs `docs/DAILY-USE.md` §14–§15 |
 | Battery gauge | read-only driver |
 | Thermal | works; 76 °C throttle, 115 °C shutdown |

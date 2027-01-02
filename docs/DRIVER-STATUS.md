@@ -1,11 +1,15 @@
 # Estado dos drivers
 
-Este documento descreve o que funciona **neste port** e o que ainda falta. A
-fonte de verdade do estado geral é [PROGRESS.md](PROGRESS.md); os boots que
-provam cada linha estão em [FIRST-BOOT.md](FIRST-BOOT.md).
+Este documento descreve o que funciona **neste port** e o que ainda falta.
+Linhas marcadas `[CONFIRMADO]` sem menção a SM-P205 são do bring-up inicial;
+**para o estado atual do SM-P200 vale [P200.md](P200.md)** e
+`wisdom-rootfs/docs/DAILY-USE.md` §0, que registram o MFC v11.2, o
+`wisdom-charger`, o VEML3328/auto-brilho, a auto-rotação, o touch validado e o
+initramfs com replay de journal. [PROGRESS.md](PROGRESS.md) e
+[FIRST-BOOT.md](FIRST-BOOT.md) são registros históricos do SM-P205.
 
-Legenda: `[CONFIRMADO]` testado no SM-P205; `[INFERIDO]` derivado de dados;
-`[HIPÓTESE]` a testar; `DESCONHECIDO` sem fonte.
+Legenda: `[CONFIRMADO]` testado no SM-P205 (salvo indicação SM-P200);
+`[INFERIDO]` derivado de dados; `[HIPÓTESE]` a testar; `DESCONHECIDO` sem fonte.
 
 ## Componentes
 
@@ -20,8 +24,8 @@ Legenda: `[CONFIRMADO]` testado no SM-P205; `[INFERIDO]` derivado de dados;
 | microSD | funciona `[CONFIRMADO]` | SDR50, 4 bits; leitura e escrita conferidas |
 | Wi-Fi 2,4 GHz (SCSC) | funciona `[CONFIRMADO]` | WPA2, 34–56 Mbit/s, 200 pings sem perda; 5 GHz não habilitado |
 | Bluetooth 5.0 (SCSC) | funciona `[CONFIRMADO]` | teclado LE pareado e reconectado |
-| Acelerômetro LIS2DS12 | funciona `[CONFIRMADO]` | 0,97 g parado; orientação e interrupção não testadas |
-| Sensor de luz VEML3328 | driver carrega `[CONFIRMADO]` | leitura não confirmada |
+| Acelerômetro LIS2DS12 | funciona `[CONFIRMADO]` | 0,97 g parado; no SM-P200 dirige a auto-rotação do Phosh (4 direções, 35°/5°, ver P200.md e DAILY-USE.md §15) |
+| Sensor de luz VEML3328 | funciona `[CONFIRMADO]` no SM-P200 | `wisdom-light` → `iio-sensor-proxy` → auto-brilho Phosh 0.59 (9 faixas, ver DAILY-USE.md §14, §16) |
 | Proximidade SX9330 | sem driver | — |
 | Térmico (TMU) | funciona `[CONFIRMADO]` | leituras coerentes com o Android; freio em 76 °C, corte em 115 °C |
 | Botões Volume Up, Volume Down, Power | funcionam `[CONFIRMADO]` | — |
@@ -31,7 +35,7 @@ Legenda: `[CONFIRMADO]` testado no SM-P205; `[INFERIDO]` derivado de dados;
 | Carregador S2MU004 | funciona `[CONFIRMADO]` no fork SM-P200 | driver `wisdom-charger`; limite de entrada pelo Rp do Type-C (500/1500/2500 mA) |
 | Suspensão | não iniciada | nenhum port do 7885 resolveu |
 | Caneta Wacom W9019 | funciona `[CONFIRMADO]` | posição, pressão 0–4095, ponta e aproximação; só parte do sensor na unidade de desenvolvimento |
-| Touch Zinitix ZT7548 | driver entrega contatos `[CONFIRMADO]` | painel da unidade de desenvolvimento danificado; acompanhamento do dedo **não validado** |
+| Touch Zinitix ZT7548 | funciona `[CONFIRMADO]` no SM-P200 | painel da unidade SM-P205 danificado; no SM-P200 touch, dedo e gestos validados |
 | Alto-falante TFA9872 | toca `[CONFIRMADO]` | potência limitada por hardware, sem a proteção do DSP |
 | Microfone principal (MIC1) | grava `[CONFIRMADO]` | — |
 | Segunda entrada (MIC2) | capta ~4 % do nível da MIC1 `[CONFIRMADO]` | pode ser acoplamento; não confirmado |
@@ -40,7 +44,7 @@ Legenda: `[CONFIRMADO]` testado no SM-P205; `[INFERIDO]` derivado de dados;
 | Motor de vibração (SM-P205) | funciona `[CONFIRMADO]` | a SM-P200 não tem motor |
 | Modem | não iniciado | memória reservada; fora de escopo |
 | GNSS | sem driver | memória reservada; fora de escopo |
-| Decodificação de vídeo (MFC) | **sem driver utilizável** | vídeo em software |
+| Decodificação de vídeo (MFC v11.2) | **funciona `[CONFIRMADO]` no SM-P200** | `s5p-mfc-dec` (/dev/video0) no DT padrão, H.264 e HEVC 8-bit bit-exact via `v4l2m2m-copy`, 1080p60 com `bili`/mpv; sem encoder, sem 10-bit, sem SysMMU; ver [P200.md](P200.md) |
 
 ## O que ainda não existe no mainline
 

@@ -1,7 +1,12 @@
-# Bloqueios e lacunas
+# Bloqueios e lacunas (histórico SM-P205, 2026-12-13)
 
-O que impede o próximo passo, com o que já se sabe e o que falta descobrir. O
-estado do que funciona está em [PROGRESS.md](PROGRESS.md).
+> **Documento histórico.** Vários itens abaixo foram resolvidos no fork
+> SM-P200; **para o estado atual vale [P200.md](P200.md)** e
+> `wisdom-rootfs/docs/DAILY-USE.md` §0. Os itens superados estão marcados na
+> tabela, mantendo o texto original como registro do bring-up.
+
+O que impedia o próximo passo na base SM-P205, com o que já se sabia e o que
+faltava descobrir. O estado inicial está em [PROGRESS.md](PROGRESS.md).
 
 ## Abertos
 
@@ -10,13 +15,13 @@ estado do que funciona está em [PROGRESS.md](PROGRESS.md).
 | Região `0xE0000000` + 13 MiB (`/memreserve/` do fabricante) | uso `DESCONHECIDO`; reservada no DTS para não ser sobrescrita |
 | CPU desligada não volta | `[CONFIRMADO]` a CPU7, posta offline, não retornou ("failed to come online"); só o reinício a recupera. Por isso kexec e suspensão não são seguros hoje |
 | Suspensão | não implementada; exige `exynos-powermode` + PMU do 7885, e antes disso a CPU precisa voltar de offline |
-| Carregador | sem driver; corrente e tensão ficam como o S-Boot deixou |
+| ~~Carregador~~ **[RESOLVIDO SM-P200]** | `wisdom-charger`: carga, limite de corrente, boost OTG e PD sink (ver P200.md §USB) |
 | Proteção do alto-falante | o algoritmo do DSP do fabricante não existe no `wisdom-amp`; a potência é limitada por hardware |
 | Entrada no modo download por teclas | `[CONFIRMADO]` por `adb reboot download`; por teclas, não confirmada nesta unidade |
-| Touch | painel da unidade de desenvolvimento fisicamente danificado; o driver existe, mas o dedo não foi validado |
-| ISP das câmeras | só quadros RAW; falta o ISP para fotos normais |
-| IOMMU (SYSMMU v7) | sem driver mainline para display, MFC, ISP e ABOX |
-| Decodificação de vídeo | o MFC não é utilizável; vídeo em software |
+| ~~Touch~~ **[RESOLVIDO SM-P200]** | painel Zinitix validado no SM-P200 (a unidade SM-P205 tinha o painel danificado) |
+| ISP das câmeras | só quadros RAW; `wisdom-camera` faz demosaic/AE/AWB por software, sem ISP dedicado |
+| IOMMU (SYSMMU v7) | sem driver mainline para display, MFC, ISP e ABOX; o MFC funciona sem SysMMU (`v4l2m2m-copy`) |
+| ~~Decodificação de vídeo~~ **[RESOLVIDO SM-P200]** | MFC v11.2: H.264 e HEVC 8-bit bit-exact via V4L2 mem2mem; sem encoder e sem 10-bit; `bili` / mpv / ffmpeg usam `v4l2m2m-copy` |
 | Proximidade SX9330 | sem driver |
 | Modem e GNSS | fora de escopo; memória reservada |
 

@@ -207,7 +207,7 @@ carregador.
 | DSIM | `samsung,exynos7885-dsim` | **não existe** | driver novo (patches 0014/0015) |
 | Painel | `hx8279d` (driver próprio, sem compatible padrão) | `panel-simple` exige timing estático | driver novo (patch 0014) |
 | PMIC | `samsung,s2mpu08mfd` | **não existe** | no fork (reguladores via ACPM) |
-| Charger/MUIC | `samsung,s2mu004-charger/muic` | **não existe** | chave USB no patch 0002; carregador sem driver |
+| Charger/MUIC | `samsung,s2mu004-charger/muic` | **não existe** | chave USB no patch 0002; `wisdom-charger` no fork SM-P200 (ver P200.md §USB) |
 | Codec | `codec,cod3035x` | **não existe** | driver novo (base fixada) |
 | Amp | `nxp,tfa98xx` | **não existe** | `wisdom-amp`, potência limitada |
 | ABOX | `samsung,abox` | **não existe** | base fixada |

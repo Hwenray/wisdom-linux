@@ -1,7 +1,11 @@
-# Roteiro
+# Roteiro (histórico SM-P205, 2026-12-13)
+
+> **Documento histórico.** Para o estado atual do SM-P200 consulte
+> [P200.md](P200.md) e `wisdom-rootfs/docs/DAILY-USE.md` §0. Vários itens de
+> "A seguir" já foram resolvidos no fork SM-P200 e estão marcados abaixo.
 
 Cada estágio só começa quando o anterior tem evidência em hardware. O que já foi
-feito está em [PROGRESS.md](PROGRESS.md).
+feito no bring-up inicial está em [PROGRESS.md](PROGRESS.md).
 
 ## Feito
 
@@ -17,16 +21,21 @@ feito está em [PROGRESS.md](PROGRESS.md).
 
 ## A seguir, por ordem de retorno
 
-1. **Carregador**: driver de carga com limite de corrente e leitura de
-   temperatura. É o item de segurança mais importante em aberto.
-2. **Suspensão**: depende de fazer uma CPU voltar de offline e do
-   `exynos-powermode` do 7885.
-3. **Touch**: validar o driver Zinitix num aparelho com o painel bom.
-4. **ISP das câmeras**: fotos normais em vez de RAW.
-5. **Vídeo por hardware**: driver do MFC e IOMMU v7.
-6. **Sensores restantes**: proximidade SX9330, leitura do VEML3328.
-7. **Tabelas ASV dos outros grupos**, para o DVFS deixar de ser exclusivo desta
-   unidade.
+1. **[RESOLVIDO no SM-P200] Carregador**: `wisdom-charger` implementa carga,
+   limite de corrente, boost OTG 5 V e PD sink; ver [P200.md](P200.md) §USB.
+2. **[ABERTO / não recomendado] Suspensão**: depende de fazer uma CPU voltar de
+   offline e do `exynos-powermode` do 7885; `CONFIG_SUSPEND=n` no SM-P200.
+3. **[RESOLVIDO no SM-P200] Touch**: painel Zinitix validado; ver
+   [P200.md](P200.md).
+4. **[NÃO FEITO] ISP das câmeras**: fora do escopo do perfil do SM-P200; fotos
+   via `wisdom-camera` (RAW BA10 GRBG + demosaic/AE/AWB por software).
+5. **[PARCIAL no SM-P200] Vídeo por hardware**: MFC v11.2 funcional em
+   `v4l2m2m-copy` (H.264 / HEVC 8-bit, sem IOMMU/SysMMU); codificação e 10-bit
+   indisponíveis. Ver [P200.md](P200.md).
+6. **[PARCIAL no SM-P200] Sensores**: VEML3328 (`wisdom-light`) → auto-brilho
+   Phosh; LIS2DS12 → auto-rotação; proximidade SX9330 segue sem driver.
+7. **[ABERTO] Tabelas ASV dos outros grupos**, para o DVFS deixar de ser
+   exclusivo desta unidade (`wisdom-dvfs` recusa outros chips por segurança).
 
 ## Fora de escopo
 

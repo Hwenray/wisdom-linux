@@ -56,7 +56,10 @@ Avaliada em 2026-12-13. **Nenhuma incompatibilidade exigiu trocar a base.**
 
 1. Monta `devtmpfs`, `proc` e `sys`; sobe o gadget USB serial e o console na
    tela.
-2. Deixa a eMMC somente leitura, com exceção de uma partição `wisdom-root`.
+2. Deixa a eMMC somente leitura, com exceção de uma partição `wisdom-root`: se
+   a montagem ro falhar por ext4 sujo, permite uma única montagem rw para
+   replay do journal e remonta ro; se nenhuma partição aparecer, faz
+   unbind/bind do controlador `13500000.mmc` uma vez (ver `3bf9a2b`).
 3. Se houver um sistema no cartão ou na eMMC, faz `switch_root`; caso contrário,
    fica no shell de diagnóstico.
 4. Arma o guarda de temperatura e o retorno automático ao recovery após panic,

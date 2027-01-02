@@ -1,12 +1,18 @@
-# Progresso
+# Progresso (histórico SM-P205, 2026-12-13)
 
-Atualizado em 2026-12-13. **O kernel mainline inicia no SM-P205 até o shell e
-usa o Debian do armazenamento interno ou do cartão. Tela, GPU, câmeras, caneta,
-som, vibração, Wi-Fi e Bluetooth respondem.**
+> **Documento histórico da base SM-P205.** Não é mais a referência do estado
+> atual: descreve o bring-up inicial com Debian 13 + XFCE, antes do fork
+> SM-P200 e antes do MFC, do `wisdom-charger`, do VEML3328, do initramfs com
+> replay de journal e do Arch Linux ARM + Phosh.
+>
+> **Para o estado atual do SM-P200 vale [P200.md](P200.md)** (kernel, MFC,
+> initramfs, sensores, câmera) e `wisdom-rootfs/docs/DAILY-USE.md` §0 (resumo
+> do userspace). A evidência de cada componente está em
+> [DRIVER-STATUS.md](DRIVER-STATUS.md); os boots, em [FIRST-BOOT.md](FIRST-BOOT.md).
 
-Este é o documento de referência para o estado do port: quando outro documento
-divergir, vale o que está aqui. A evidência de cada componente está em
-[DRIVER-STATUS.md](DRIVER-STATUS.md); os boots, em [FIRST-BOOT.md](FIRST-BOOT.md).
+**O kernel mainline inicia no SM-P205 até o shell e usa o Debian do
+armazenamento interno ou do cartão. Tela, GPU, câmeras, caneta, som, vibração,
+Wi-Fi e Bluetooth respondem.**
 
 Os documentos de levantamento mais antigos usam **[C]**, **[I]** e **[H]** como
 abreviação de `[CONFIRMADO]`, `[INFERIDO]` e `[HIPÓTESE]`.
