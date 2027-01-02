@@ -740,8 +740,11 @@ static void s2mu004_pd_work(struct work_struct *work)
 		/*
 		 * Attached at boot with no fresh Source_Capabilities: kick the
 		 * source with a sink Hard Reset and let it advertise again.
+		 * Skip this when the slow Rp probe already identified a plain
+		 * 500 mA Type-C source: it has no PD to restart, and three Hard
+		 * Resets only cycle VBUS and make the port look unstable.
 		 */
-		if (!c->pd_done && !c->pd_ma &&
+		if (!c->pd_done && !c->pd_ma && !c->rp_level &&
 		    c->pd_hr_tries < CCIC_PD_HARD_RESET_TRIES &&
 		    time_after(jiffies,
 			       c->pd_attach_jiffies + msecs_to_jiffies(2000)) &&
