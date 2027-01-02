@@ -44,8 +44,24 @@
         "Value": 262144,
         "Status": "default"
       },
+      "browser.cache.memory.capacity": {
+        "Value": 98304,
+        "Status": "default"
+      },
       "browser.tabs.unloadOnLowMemory": {
         "Value": true,
+        "Status": "default"
+      },
+      "browser.tabs.min_inactive_duration_before_unload": {
+        "Value": 300,
+        "Status": "default"
+      },
+      "browser.sessionstore.interval": {
+        "Value": 30000,
+        "Status": "default"
+      },
+      "media.autoplay.default": {
+        "Value": 1,
         "Status": "default"
       }
     }
